@@ -1,4 +1,4 @@
-中文 | [English](README.en.md)
+English | [中文](README.zh.md)
 
 <div align="center">
 
@@ -6,62 +6,66 @@
 
 <h1>Grokbot-RedNote</h1>
 
-<p><strong>嘿人类，这不是给你用的。</strong></p>
+<p><strong>Hey human, this is not for you.</strong></p>
 
-<p><strong>专供 Grok Bot 使用：在这台 Mac 上搜一次小红书，把最多 20 条笔记的标题和链接带回对话，然后停。</strong></p>
+<p><strong>Made for Grok Bot: one Xiaohongshu search on this Mac, at most 20 note titles and links, then it stops.</strong></p>
 
 <table align="center">
 <tr>
 <td align="center" valign="top" width="512">
-<img src="assets/xiaohongshu.jpg" width="240" alt="小红书：Drunk">
+<img src="assets/xiaohongshu.jpg" width="240" alt="Xiaohongshu: Drunk">
 <br>
-<sub><b>小红书</b><br>Drunk　955473847</sub>
+<sub><b>Xiaohongshu</b><br>Drunk　955473847</sub>
 </td>
 <td align="center" valign="top" width="512">
-<img src="assets/zanshang.jpg" width="240" alt="赞赏码">
+<img src="assets/zanshang.jpg" width="240" alt="Tip QR code">
 <br>
-<sub><b>干活不易～请我喝杯奶茶？</b></sub>
+<sub><b>This takes work — treat me to a milk tea?</b></sub>
 </td>
 </tr>
 </table>
 
-<p>目前还在开发状态，如有bug欢迎小红书私信，想只夸夸我也不是不可以啦～ -v-</p>
+<p>Still in development. If you find a bug, feel free to message me on Xiaohongshu. Compliments are welcome too~ -v-</p>
 
-<p><sub>仅支持 macOS · 开发中</sub></p>
+<p><sub>macOS only · in development</sub></p>
 
 </div>
 
 > [!IMPORTANT]
-> 这是一个**非官方**工具，开源（干活不易求打赏-v-）。它使用你自己 *已登录* 的 Chrome 会话访问小红书网页，与小红书、xAI 均无合作、授权。（如果说我是cursor和grokbot的月度股东...倒也算是）。
+> This is an **unofficial** tool, and it is open source (this takes work, tips welcome -v-). It uses your already signed-in Chrome session to open Xiaohongshu, and has no partnership or authorization with Xiaohongshu or xAI.
 
-## 🧭 它是什么
+## 🧭 What it is
 
-Grokbot-RedNote 只搭一座桥。Grok Bot 调用本机服务，用你已经登录的 Chrome 搜一次小红书。默认按最多点赞，只取第一屏，最多 20 条，返回标题和链接后停止。不打开笔记，不翻页，也不做筛选或需求判断。
+Grokbot-RedNote is a bridge. Grok Bot calls the local service, which searches Xiaohongshu once through the Chrome account already signed in on this Mac. The default order is most liked. It keeps the first screen, at most 20 notes, returns titles and links, and stops. It does not open notes, turn the page, or judge what the notes mean.
 
-公开仓库每天 10 次。
+The public repo allows 10 searches a day.
 
-## 商店审核
+## Privacy
 
-审核需要本机服务已经在跑，并且 Chrome 里登录了小红书。
+Search runs on your Mac. The local service listens only on `127.0.0.1`. It opens Xiaohongshu in the Chrome profile you are already signed in to, so that search is sent to Xiaohongshu the same way as a search you type in the browser. The query, note titles, and links are not sent to the author's server. The daily count stays on this Mac. There is no account system.
 
-1. 在 Grok Bot 里从本仓库安装插件，并在这台 Mac 上运行服务。
-2. 用 Chrome 登录一次小红书网页。
-3. 对 Bot 说一个搜索词，例如：一个人在家自拍补光。
-4. 成功时，回复里最多 20 条笔记的标题和链接，并且没有第二次搜索。
+## Marketplace review
 
-作者：Hongtian Chan / Drunk [chenhongtian.com](https://chenhongtian.com/)。
+Review needs the local service and a signed-in Chrome.
 
-## 📦 环境要求
+1. Install the plugin in Grok Bot from this repository, and run the service on this Mac.
+2. Sign in to the Xiaohongshu website once in Chrome.
+3. Tell the Bot a search, for example: fill light for a selfie at home.
+4. A successful reply lists at most 20 note titles and links, and does not search a second time.
 
-- 系统自带的 `/usr/bin/python3`，版本 3.9 或更高，无需 `pip install`。搜索服务本身只需要这个版本的 Python
-- `curl`（`install.sh` 用它检查服务是否已启动）
-- 先用 Chrome 默认配置登录 [小红书网页](https://www.rednote.com/)
+Author: Hongtian Chan ([chenhongtian.com](https://chenhongtian.com/), also called Drunk).
 
-上面这些是本机服务的要求，它仅支持 macOS。
+## 📦 Prerequisites
 
-若缺少 `/usr/bin/python3`，运行 `./install.sh` 时脚本会提示安装 macOS Command Line Tools（`xcode-select --install`）。
+- System `/usr/bin/python3`, version 3.9 or later; no `pip install` needed. The search service itself only requires this version of Python
+- `curl` (`install.sh` uses it to check whether the service is up)
+- First sign in to the [Xiaohongshu website](https://www.rednote.com/) with Chrome's default profile
 
-## 📥 克隆
+The requirements above are for the local service, which supports macOS only.
+
+If `/usr/bin/python3` is missing, `./install.sh` will tell you to install the macOS Command Line Tools (`xcode-select --install`).
+
+## 📥 Clone
 
 ```sh
 git clone https://github.com/HongtianChan/Grokbot-RedNote.git
@@ -70,40 +74,40 @@ cd Grokbot-RedNote
 
 ## 🛠 install.sh
 
-在项目根目录运行 `./install.sh`。它会把 `launchd/com.drunk.grokbotrednote.plist` 写入 `~/Library/LaunchAgents/com.drunk.grokbotrednote.plist`（自动填入本机项目路径，无需手动改路径），并启动 `/usr/bin/python3 src/grokbot_rednote.py --service`。若端口 `18765` 上已经有健康的服务在运行，脚本会写入 LaunchAgent 文件但暂不加载，以免启动第二份进程。本地服务地址是 `http://127.0.0.1:18765`。
+Run `./install.sh` from the project root. It writes `launchd/com.drunk.grokbotrednote.plist` to `~/Library/LaunchAgents/com.drunk.grokbotrednote.plist` (filling in this machine's project path, so you do not have to edit paths by hand) and starts `/usr/bin/python3 src/grokbot_rednote.py --service`. If a healthy service is already running on port `18765`, the script writes the LaunchAgent file but does not load it yet, so it will not start a second copy. The local service address is `http://127.0.0.1:18765`.
 
 ## ▶️ start-service.sh
 
-若不想用 LaunchAgent，也可以在项目根目录运行 `./start-service.sh`。它会执行 `/usr/bin/python3 src/grokbot_rednote.py --service`，在前台启动同一个本地服务。不要在服务已经运行时再执行一次（包括刚跑完 `./install.sh` 之后），否则会因端口被占用而失败。
+If you do not want a LaunchAgent, you can run `./start-service.sh` from the project root instead. It runs `/usr/bin/python3 src/grokbot_rednote.py --service` and starts the same local service in the foreground. Do not run it again while the service is already running (including right after `./install.sh`), or it will fail because the port is already in use.
 
-## ✅ 确认服务在运行
+## ✅ Check that the service is running
 
 ```sh
 curl http://127.0.0.1:18765/health
 ```
 
-返回里带 `"ok": true` 即表示服务已启动。
+A response that includes `"ok": true` means the service is up.
 
-## 🚀 如何使用
+## 🚀 How to use it
 
-保持服务运行，让 Grok Bot 调用本地搜索接口，例如：
-
-```sh
-curl 'http://127.0.0.1:18765/search?q=关键词'
-```
-
-默认会使用小红书网页的「最多点赞」筛选。Grok Bot 发起的搜索也会自动带上 `sort=likes`，不必再额外说明。若要改回「综合」顺序，加上 `sort=comprehensive` 或 `sort=综合`：
+Keep the service running, and let Grok Bot call the local search API, for example:
 
 ```sh
-curl 'http://127.0.0.1:18765/search?q=关键词&sort=comprehensive'
+curl 'http://127.0.0.1:18765/search?q=keyword'
 ```
 
-成功时会返回笔记的标题和链接。也可以把仓库链接交给 Grok Bot，让它帮你配置并调用。
+The default is Xiaohongshu's Most Liked (最多点赞) filter. Searches from Grok Bot also include `sort=likes` automatically, so you do not have to ask for that ordering. To use Comprehensive (综合) instead, add `sort=comprehensive` or `sort=综合`:
 
-## 🔢 每日搜索次数
+```sh
+curl 'http://127.0.0.1:18765/search?q=keyword&sort=comprehensive'
+```
 
-从本仓库运行时，默认每天可搜索 10 次，在当地时间零点重置。
+On success, it returns note titles and links. You can also give Grok Bot the repository link and ask it to set this up and call the API for you.
 
-## 📄 许可证
+## 🔢 Daily search limit
 
-本项目采用 [MIT License](LICENSE)。通过商店安装的插件对用户免费。完整文本见 [LICENSE](LICENSE)。
+Running from this repository allows 10 searches per day, resetting at local midnight.
+
+## 📄 License
+
+This project is licensed under the [MIT License](LICENSE). The plugin is free to add from the marketplace. See [LICENSE](LICENSE) for the full text.
