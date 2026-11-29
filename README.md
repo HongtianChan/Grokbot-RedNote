@@ -34,7 +34,7 @@ English | [中文](README.zh.md)
 > [!IMPORTANT]
 > This is an **unofficial** tool, and it is open source (this takes work, tips welcome -v-). It uses your already signed-in Chrome session to open Xiaohongshu, and has no partnership or authorization with Xiaohongshu or xAI.
 
-## 🧭 What it is
+## What it is
 
 Grokbot-RedNote is a plugin for Grok Bot. It searches Xiaohongshu in the browser where the account is already signed in, collects the titles and links, and sends them back into the Grok Bot chat. On this Mac it runs one search, keeps the first screen, at most 20 most-liked notes, then stops. It does not open notes, turn the page, or judge what the notes mean.
 
@@ -55,7 +55,7 @@ Review needs the local service and a signed-in Chrome.
 
 Author: Hongtian Chan ([chenhongtian.com](https://chenhongtian.com/), also called Drunk).
 
-## 📦 Prerequisites
+## Prerequisites
 
 - System `/usr/bin/python3`, version 3.9 or later; no `pip install` needed. The search service itself only requires this version of Python
 - `curl` (`install.sh` uses it to check whether the service is up)
@@ -65,22 +65,22 @@ The requirements above are for the local service, which supports macOS only.
 
 If `/usr/bin/python3` is missing, `./install.sh` will tell you to install the macOS Command Line Tools (`xcode-select --install`).
 
-## 📥 Clone
+## Clone
 
 ```sh
 git clone https://github.com/HongtianChan/Grokbot-RedNote.git
 cd Grokbot-RedNote
 ```
 
-## 🛠 install.sh
+## install.sh
 
 Run `./install.sh` from the project root. It writes `launchd/com.drunk.grokbotrednote.plist` to `~/Library/LaunchAgents/com.drunk.grokbotrednote.plist` (filling in this machine's project path, so you do not have to edit paths by hand) and starts `/usr/bin/python3 src/grokbot_rednote.py --service`. If a healthy service is already running on port `18765`, the script writes the LaunchAgent file but does not load it yet, so it will not start a second copy. The local service address is `http://127.0.0.1:18765`.
 
-## ▶️ start-service.sh
+## start-service.sh
 
 If you do not want a LaunchAgent, you can run `./start-service.sh` from the project root instead. It runs `/usr/bin/python3 src/grokbot_rednote.py --service` and starts the same local service in the foreground. Do not run it again while the service is already running (including right after `./install.sh`), or it will fail because the port is already in use.
 
-## ✅ Check that the service is running
+## Check that the service is running
 
 ```sh
 curl http://127.0.0.1:18765/health
@@ -88,7 +88,7 @@ curl http://127.0.0.1:18765/health
 
 A response that includes `"ok": true` means the service is up.
 
-## 🚀 How to use it
+## How to use it
 
 Keep the service running, and let Grok Bot call the local search API, for example:
 
@@ -104,10 +104,10 @@ curl 'http://127.0.0.1:18765/search?q=keyword&sort=comprehensive'
 
 On success, it returns note titles and links. You can also give Grok Bot the repository link and ask it to set this up and call the API for you.
 
-## 🔢 Daily search limit
+## Daily search limit
 
 Running from this repository allows 10 searches per day, resetting at local midnight.
 
-## 📄 License
+## License
 
 This project is licensed under the [MIT License](LICENSE). The plugin is free to add from the marketplace. See [LICENSE](LICENSE) for the full text.

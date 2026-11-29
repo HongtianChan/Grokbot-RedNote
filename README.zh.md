@@ -34,7 +34,7 @@
 > [!IMPORTANT]
 > 这是一个**非官方**工具，开源（干活不易求打赏-v-）。它使用你自己 *已登录* 的 Chrome 会话访问小红书网页，与小红书、xAI 均无合作、授权。
 
-## 🧭 它是什么
+## 它是什么
 
 Grokbot-RedNote 是给 Grok Bot 用的插件。它在已登录账号的浏览器里执行小红书搜索，获取标题和链接，再发回和 Grok Bot 的聊天。在这台 Mac 上只搜一次，默认按最多点赞，只取第一屏，最多 20 条，然后停止。不打开笔记，不翻页，也不做筛选或需求判断。
 
@@ -55,7 +55,7 @@ Grokbot-RedNote 是给 Grok Bot 用的插件。它在已登录账号的浏览器
 
 作者：Hongtian Chan / Drunk [chenhongtian.com](https://chenhongtian.com/)。
 
-## 📦 环境要求
+## 环境要求
 
 - 系统自带的 `/usr/bin/python3`，版本 3.9 或更高，无需 `pip install`。搜索服务本身只需要这个版本的 Python
 - `curl`（`install.sh` 用它检查服务是否已启动）
@@ -65,22 +65,22 @@ Grokbot-RedNote 是给 Grok Bot 用的插件。它在已登录账号的浏览器
 
 若缺少 `/usr/bin/python3`，运行 `./install.sh` 时脚本会提示安装 macOS Command Line Tools（`xcode-select --install`）。
 
-## 📥 克隆
+## 克隆
 
 ```sh
 git clone https://github.com/HongtianChan/Grokbot-RedNote.git
 cd Grokbot-RedNote
 ```
 
-## 🛠 install.sh
+## install.sh
 
 在项目根目录运行 `./install.sh`。它会把 `launchd/com.drunk.grokbotrednote.plist` 写入 `~/Library/LaunchAgents/com.drunk.grokbotrednote.plist`（自动填入本机项目路径，无需手动改路径），并启动 `/usr/bin/python3 src/grokbot_rednote.py --service`。若端口 `18765` 上已经有健康的服务在运行，脚本会写入 LaunchAgent 文件但暂不加载，以免启动第二份进程。本地服务地址是 `http://127.0.0.1:18765`。
 
-## ▶️ start-service.sh
+## start-service.sh
 
 若不想用 LaunchAgent，也可以在项目根目录运行 `./start-service.sh`。它会执行 `/usr/bin/python3 src/grokbot_rednote.py --service`，在前台启动同一个本地服务。不要在服务已经运行时再执行一次（包括刚跑完 `./install.sh` 之后），否则会因端口被占用而失败。
 
-## ✅ 确认服务在运行
+## 确认服务在运行
 
 ```sh
 curl http://127.0.0.1:18765/health
@@ -88,7 +88,7 @@ curl http://127.0.0.1:18765/health
 
 返回里带 `"ok": true` 即表示服务已启动。
 
-## 🚀 如何使用
+## 如何使用
 
 保持服务运行，让 Grok Bot 调用本地搜索接口，例如：
 
@@ -104,10 +104,10 @@ curl 'http://127.0.0.1:18765/search?q=关键词&sort=comprehensive'
 
 成功时会返回笔记的标题和链接。也可以把仓库链接交给 Grok Bot，让它帮你配置并调用。
 
-## 🔢 每日搜索次数
+## 每日搜索次数
 
 从本仓库运行时，默认每天可搜索 10 次，在当地时间零点重置。
 
-## 📄 许可证
+## 许可证
 
 本项目采用 [MIT License](LICENSE)。通过商店安装的插件对用户免费。完整文本见 [LICENSE](LICENSE)。
