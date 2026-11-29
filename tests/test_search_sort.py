@@ -19,6 +19,8 @@ from chrome_session import (  # noqa: E402
     build_search_url,
     normalize_search_sort,
     prepare_search_request,
+    attach_likes_count,
+    parse_likes_count,
     sort_notes_by_likes,
 )
 
@@ -87,6 +89,20 @@ class SortNotesByLikesTests(unittest.TestCase):
         ]
         ordered = sort_notes_by_likes(notes)
         self.assertEqual([item["id"] for item in ordered], ["b", "d", "a", "c", "e"])
+
+
+class ParseLikesCountTests(unittest.TestCase):
+    def test_card_labels(self):
+        self.assertEqual(parse_likes_count("12"), 12)
+        self.assertEqual(parse_likes_count("1.2万"), 12000)
+        self.assertEqual(parse_likes_count("3k"), 3000)
+        self.assertIsNone(parse_likes_count(""))
+
+    def test_attach_fills_missing_count(self):
+        notes = [{"likes": "32"}, {"likes": "1.2万", "likes_count": 5}]
+        attach_likes_count(notes)
+        self.assertEqual(notes[0]["likes_count"], 32)
+        self.assertEqual(notes[1]["likes_count"], 5)
 
 
 if __name__ == "__main__":

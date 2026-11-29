@@ -8,7 +8,7 @@
 
 <p><strong>嘿人类，这不是给你用的。</strong></p>
 
-<p><strong>专供 Grok Bot 使用：让它具备搜索小红书内容的能力，并把结果带回与你的对话里。</strong></p>
+<p><strong>专供 Grok Bot 使用：在这台 Mac 上搜一次小红书，把最多 20 条笔记的标题和链接带回对话，然后停。</strong></p>
 
 <table align="center">
 <tr>
@@ -27,7 +27,7 @@
 
 <p>目前还在开发状态，如有bug欢迎小红书私信，想只夸夸我也不是不可以啦～ -v-</p>
 
-<p><sub>目前仅支持macOS · 开发中 · 未经授权不能商用</sub></p>
+<p><sub>仅支持 macOS · 开发中</sub></p>
 
 </div>
 
@@ -36,7 +36,18 @@
 
 ## 🧭 它是什么
 
-Grokbot-RedNote 是给 Grok Bot 用的 macOS 工具。它通过你已登录的 Chrome 会话只读搜索小红书网页，并把标题和链接带回对话。
+Grokbot-RedNote 只搭一座桥。Grok Bot 调用本机服务，用你已经登录的 Chrome 搜一次小红书。默认按最多点赞，只取第一屏，最多 20 条，返回标题和链接后停止。不打开笔记，不翻页，也不做筛选或需求判断。
+
+公开仓库每天 10 次。
+
+## 商店审核
+
+审核需要本机服务已经在跑，并且 Chrome 里登录了小红书。
+
+1. 在 Grok Bot 里从本仓库安装插件，并在这台 Mac 上运行服务。
+2. 用 Chrome 登录一次小红书网页。
+3. 对 Bot 说一个搜索词，例如：一个人在家自拍补光。
+4. 成功时，回复里最多 20 条笔记的标题和链接，并且没有第二次搜索。
 
 作者：Hongtian Chan / Drunk [chenhongtian.com](https://chenhongtian.com/)。
 
@@ -46,7 +57,7 @@ Grokbot-RedNote 是给 Grok Bot 用的 macOS 工具。它通过你已登录的 C
 - `curl`（`install.sh` 用它检查服务是否已启动）
 - 先用 Chrome 默认配置登录 [小红书网页](https://www.rednote.com/)
 
-本项目仅支持 macOS。若要打开 `start.sh` 对应的应用窗口，需要 macOS 13 或更高（该要求来自应用的 `Info.plist`）。
+上面这些是本机服务的要求，它仅支持 macOS。
 
 若缺少 `/usr/bin/python3`，运行 `./install.sh` 时脚本会提示安装 macOS Command Line Tools（`xcode-select --install`）。
 
@@ -89,13 +100,10 @@ curl 'http://127.0.0.1:18765/search?q=关键词&sort=comprehensive'
 
 成功时会返回笔记的标题和链接。也可以把仓库链接交给 Grok Bot，让它帮你配置并调用。
 
-## 🖥 start.sh
-
-`./start.sh` 会执行 `open "./Grokbot-RedNote.app"`，打开项目根目录下的应用窗口。这不是启动搜索服务的必要步骤。预构建的应用请到 [GitHub Releases](https://github.com/HongtianChan/Grokbot-RedNote/releases) 下载，解压后放到项目根目录。该应用是 arm64 构建，仅适用于 Apple 芯片（M 系列）Mac，无法在 Intel Mac 上运行；在其他电脑上打开时，系统可能弹出 Gatekeeper 提示。
-
 ## 🔢 每日搜索次数
 
 从本仓库运行时，默认每天可搜索 10 次，在当地时间零点重置。
+
 ## 📄 许可证
 
-本项目采用 [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/)。完整文本见 [LICENSE](LICENSE)。
+本项目采用 [MIT License](LICENSE)。通过商店安装的插件对用户免费。完整文本见 [LICENSE](LICENSE)。

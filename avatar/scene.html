@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hans">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="color-scheme" content="light dark">
@@ -30,13 +30,13 @@
       flex: 1 1 auto;
       min-height: 0;
       width: 100%;
-      display: grid;
-      grid-template-columns: minmax(84px, 1fr) auto minmax(84px, 1fr);
-      gap: 8px;
-      align-items: stretch;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       -webkit-app-region: drag;
     }
     #center {
+      position: relative;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -44,14 +44,19 @@
       min-width: 0;
       -webkit-app-region: drag;
     }
-    #stage-area, #actor-slot, #actor-motion, #avatar, #quota, #status, #hat, #path {
+    #quota, #status {
       -webkit-app-region: drag;
+    }
+    #stage-area, #actor-slot, #actor-motion, #avatar, #hat, #path {
+      -webkit-app-region: no-drag;
     }
     #stage-area {
       position: relative;
       width: 132px;
       height: 148px;
       flex: 0 0 148px;
+      cursor: pointer;
+      -webkit-app-region: no-drag;
     }
     #actor-slot {
       position: absolute;
@@ -131,10 +136,35 @@
       transform: translateY(0) rotate(0deg);
     }
     #hat svg { display: block; width: 100%; height: auto; }
+    .lang-toggle {
+      position: absolute;
+      right: 14px;
+      bottom: 12px;
+      z-index: 6;
+      appearance: none;
+      border: 0;
+      padding: 0;
+      background: transparent;
+      color: rgba(244, 244, 245, 0.28);
+      font: 500 11px/1.3 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+      letter-spacing: 0.01em;
+      text-align: right;
+      white-space: nowrap;
+      cursor: pointer;
+      opacity: 0;
+      pointer-events: none;
+      -webkit-app-region: no-drag;
+      transition: opacity 0.28s ease, color 0.15s ease;
+    }
+    #mid.chat ~ .lang-toggle {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .lang-toggle:hover { color: rgba(244, 244, 245, 0.62); }
     #status {
       margin-top: 4px;
       min-height: 1.2em;
-      max-width: 132px;
+      max-width: 168px;
       font: 11px/1.35 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
       color: #f3f4f6;
       letter-spacing: 0.04em;
@@ -217,92 +247,83 @@
       75%, 100% { content: "..."; }
     }
 
-    .rail {
-      min-width: 0;
-      min-height: 0;
+    #thought {
       display: flex;
-      flex-direction: column;
-      gap: 8px;
+      align-items: center;
+      flex: 0 0 0px;
+      width: 0;
+      min-width: 0;
+      max-width: 0;
+      opacity: 0;
       overflow: hidden;
-      -webkit-app-region: no-drag;
+      pointer-events: none;
       color: #f4f4f5;
       font: 12px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
       -webkit-user-select: text;
       user-select: text;
+      -webkit-app-region: no-drag;
+      transition: flex-basis 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+                  width 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+                  max-width 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+                  opacity 0.28s ease;
+    }
+    #mid.chat #thought {
+      flex-basis: 268px;
+      width: 268px;
+      max-width: 268px;
+      opacity: 1;
       pointer-events: auto;
     }
-    .rail section {
-      flex: 0 0 auto;
-      min-height: 0;
+    .thought-link {
       display: flex;
       flex-direction: column;
+      justify-content: center;
+      gap: 8px;
+      width: 34px;
+      flex: 0 0 34px;
     }
-    .rail section.is-open {
-      flex: 1 1 0;
-      min-height: 88px;
+    .pip {
+      display: block;
+      border-radius: 50%;
+      background: rgba(244, 244, 245, 0.28);
     }
-
-    .fold-toggle {
-      appearance: none;
+    .pip-sm { width: 7px; height: 7px; margin-left: 4px; }
+    .pip-md { width: 13px; height: 13px; margin-left: 14px; }
+    .thought-card {
+      width: 228px;
+      height: 332px;
+      flex: 0 0 228px;
+      display: flex;
+      flex-direction: column;
+      box-sizing: border-box;
+      padding: 12px 12px 10px;
+      border-radius: 22px;
+      background: rgba(244, 244, 245, 0.1);
+      border: 1px solid rgba(244, 244, 245, 0.16);
+    }
+    .thought-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      width: 100%;
-      box-sizing: border-box;
-      border: 0;
-      border-radius: 10px;
-      padding: 8px 9px;
-      background: rgba(244, 244, 245, 0.07);
-      color: rgba(244, 244, 245, 0.9);
-      font: inherit;
-      font-size: 12px;
-      font-weight: 600;
-      letter-spacing: 0.02em;
-      cursor: pointer;
-      text-align: left;
-      -webkit-app-region: no-drag;
-    }
-    .fold-toggle:hover { background: rgba(244, 244, 245, 0.12); }
-    .fold-toggle::after {
-      content: "";
-      width: 6px;
-      height: 6px;
-      margin-left: 6px;
+      gap: 8px;
+      margin-bottom: 8px;
       flex: 0 0 auto;
-      border-right: 1.5px solid currentColor;
-      border-bottom: 1.5px solid currentColor;
-      transform: rotate(45deg);
-      opacity: 0.7;
-      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
     }
-    .fold-toggle[aria-expanded="true"]::after { transform: rotate(225deg); }
-    .fold {
-      display: grid;
-      grid-template-rows: 0fr;
-      opacity: 0;
-      transition: grid-template-rows 0.34s cubic-bezier(0.22, 1, 0.36, 1),
-                  opacity 0.26s ease;
-      pointer-events: none;
-      min-height: 0;
+    .thought-title {
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: 0.02em;
     }
-    .fold.open {
-      grid-template-rows: 1fr;
-      opacity: 1;
-      pointer-events: auto;
+    .thought-scroll {
       flex: 1 1 auto;
-    }
-    .fold-inner {
-      overflow: hidden;
       min-height: 0;
-    }
-    section.is-open .fold.open .fold-inner {
       overflow: auto;
-      margin-top: 6px;
     }
 
     .toolbar {
       display: flex;
       justify-content: flex-end;
+      gap: 6px;
       margin: 0 0 8px;
     }
     .clear-btn {
@@ -382,16 +403,12 @@
       color: rgba(244, 244, 245, 0.62);
     }
 
-    #load-saved { display: none; }
-    #load-saved.show { display: inline-block; }
-    .toolbar { gap: 6px; }
-
-    .rail, .fold-inner, #all-list, #curated-list, #records-list {
+    .thought-scroll, #records-list {
       scrollbar-width: thin;
       scrollbar-color: rgba(244, 244, 245, 0.28) transparent;
     }
-    .fold-inner::-webkit-scrollbar { width: 6px; }
-    .fold-inner::-webkit-scrollbar-thumb {
+    .thought-scroll::-webkit-scrollbar { width: 6px; }
+    .thought-scroll::-webkit-scrollbar-thumb {
       background: rgba(244, 244, 245, 0.28);
       border-radius: 99px;
     }
@@ -402,35 +419,8 @@
 <body>
   <div id="world">
     <div id="mid">
-      <aside id="rail-left" class="rail">
-        <section id="curated">
-          <button type="button" id="curated-toggle" class="fold-toggle" aria-expanded="false">
-            <span id="curated-toggle-label">精选</span>
-          </button>
-          <div id="curated-fold" class="fold">
-            <div class="fold-inner">
-              <ol id="curated-list" class="note-list"></ol>
-            </div>
-          </div>
-        </section>
-        <section id="records-panel">
-          <button type="button" id="records-toggle" class="fold-toggle" aria-expanded="false">
-            <span id="records-toggle-label">搜索记录</span>
-          </button>
-          <div id="records-fold" class="fold">
-            <div class="fold-inner">
-              <div class="toolbar">
-                <button type="button" id="clear-records" class="clear-btn">清空记录</button>
-              </div>
-              <p id="records-empty" hidden>暂无搜索记录</p>
-              <p id="records-status" hidden></p>
-              <ol id="records-list"></ol>
-            </div>
-          </div>
-        </section>
-      </aside>
       <div id="center">
-        <div id="stage-area">
+        <div id="stage-area" role="button" tabindex="0" aria-expanded="false" aria-label="Show results">
           <div id="path" aria-hidden="true"></div>
           <div id="actor-slot">
             <div id="actor-motion">
@@ -453,24 +443,25 @@
         <div id="quota" hidden aria-live="polite"></div>
         <div id="status" aria-live="polite"></div>
       </div>
-      <aside id="rail-right" class="rail">
-        <section id="all-results">
-          <button type="button" id="all-toggle" class="fold-toggle" aria-expanded="false">
-            <span id="all-toggle-label">全部结果</span>
-          </button>
-          <div id="all-fold" class="fold">
-            <div class="fold-inner">
-              <div class="toolbar">
-                <button type="button" id="load-saved" class="clear-btn">已保存</button>
-                <button type="button" id="clear-results" class="clear-btn">清空结果</button>
-              </div>
-              <p id="results-status" hidden></p>
-              <ol id="all-list" class="note-list"></ol>
-            </div>
+      <aside id="thought" aria-hidden="true">
+        <div class="thought-link" aria-hidden="true">
+          <span class="pip pip-sm"></span>
+          <span class="pip pip-md"></span>
+        </div>
+        <div class="thought-card">
+          <div class="thought-head">
+            <span id="records-toggle-label" class="thought-title">Results</span>
+            <button type="button" id="clear-records" class="clear-btn">Clear</button>
           </div>
-        </section>
+          <div class="thought-scroll">
+            <p id="records-empty" hidden>No results</p>
+            <p id="records-status" hidden></p>
+            <ol id="records-list"></ol>
+          </div>
+        </div>
       </aside>
     </div>
+    <button type="button" id="lang-toggle" class="lang-toggle" aria-hidden="true">Switch to Chinese?</button>
   </div>
   <div id="live"></div>
   <div id="stage"></div>

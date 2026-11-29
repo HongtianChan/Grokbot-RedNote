@@ -1,14 +1,14 @@
 ---
-name: Grokbot-RedNote search
-description: Use when searching Xiaohongshu / 小红书 / RedNote through the local Grokbot-RedNote service. Always request most-liked (最多点赞) results by default.
+name: Grokbot-RedNote
+description: Use when the user wants Xiaohongshu notes brought into the chat. Run one local search and stop.
 ---
 
-# Grokbot-RedNote search
+# Grokbot-RedNote
 
-Call the local Grokbot-RedNote service. Do not ask the user to type URL parameters.
+Bring one screen of notes back. Do not search again, open notes, or add a conclusion.
 
-1. Search with `GET http://127.0.0.1:18765/search?q=KEYWORD&sort=likes`. Always include `sort=likes` so results use Xiaohongshu's Most Liked (最多点赞) order. Do not wait for the user to ask for that ordering, and do not look for trigger phrases.
-2. Only omit `sort=likes` or pass `sort=comprehensive` if the user explicitly asks for Comprehensive (综合) order.
-3. Bring the returned titles and links back into the conversation.
+1. Check `GET http://127.0.0.1:18765/health`. If it does not return `"ok": true`, say the local service is not running and stop.
+2. Call `GET http://127.0.0.1:18765/search?q=USER_WORDS&sort=likes` once. Use the user's words as `q`. Do not rewrite them.
+3. Return the note titles and links from that response. Then stop.
 
-Do not run a live search only to test this behavior, and do not consume the daily search quota unless the user asked to search.
+The service already stops after the first screen, at 20 notes. Pass `sort=comprehensive` only when the user explicitly asks for 综合 order. Do not call the service again in this turn.

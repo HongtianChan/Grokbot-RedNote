@@ -30,3 +30,6 @@ validation.json
 # Derived macOS app bundle; prebuilt copies are on GitHub Releases
 Grokbot-RedNote.app/
 *.app/
+
+# This machine's unlimited launcher. The published install stays at 10 searches/day.
+local/

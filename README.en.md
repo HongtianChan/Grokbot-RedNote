@@ -8,7 +8,7 @@
 
 <p><strong>Hey human, this is not for you.</strong></p>
 
-<p><strong>Made for Grok Bot: it gives Grok Bot the ability to search Xiaohongshu and bring the results back into your conversation.</strong></p>
+<p><strong>Made for Grok Bot: one Xiaohongshu search on this Mac, at most 20 note titles and links, then it stops.</strong></p>
 
 <table align="center">
 <tr>
@@ -27,16 +27,27 @@
 
 <p>Still in development. If you find a bug, feel free to message me on Xiaohongshu. Compliments are welcome too~ -v-</p>
 
-<p><sub>macOS only · in development · not for commercial use without permission</sub></p>
+<p><sub>macOS only · in development</sub></p>
 
 </div>
 
 > [!IMPORTANT]
-> This is an **unofficial** tool, and it is open source (this takes work, tips welcome -v-). It uses your own *already signed-in* Chrome session to visit the Xiaohongshu website, and has no partnership or authorization with Xiaohongshu or xAI. (If I said I were a monthly shareholder of Cursor and Grok Bot... that was a joke.)
+> This is an **unofficial** tool, and it is open source (this takes work, tips welcome -v-). It uses your already signed-in Chrome session to open Xiaohongshu, and has no partnership or authorization with Xiaohongshu or xAI. (If I said I were a monthly shareholder of Cursor and Grok Bot... that counts.)
 
 ## 🧭 What it is
 
-Grokbot-RedNote is a macOS tool for Grok Bot. It searches Xiaohongshu pages read-only through your signed-in Chrome session, and brings titles and links back into the conversation.
+Grokbot-RedNote is a bridge. Grok Bot calls the local service, which searches Xiaohongshu once through the Chrome account already signed in on this Mac. The default order is most liked. It keeps the first screen, at most 20 notes, returns titles and links, and stops. It does not open notes, turn the page, or judge what the notes mean.
+
+The public repo allows 10 searches a day.
+
+## Marketplace review
+
+Review needs the local service and a signed-in Chrome.
+
+1. Install the plugin in Grok Bot from this repository, and run the service on this Mac.
+2. Sign in to the Xiaohongshu website once in Chrome.
+3. Tell the Bot a search, for example: fill light for a selfie at home.
+4. A successful reply lists at most 20 note titles and links, and does not search a second time.
 
 Author: Hongtian Chan ([chenhongtian.com](https://chenhongtian.com/), also called Drunk).
 
@@ -46,7 +57,7 @@ Author: Hongtian Chan ([chenhongtian.com](https://chenhongtian.com/), also calle
 - `curl` (`install.sh` uses it to check whether the service is up)
 - First sign in to the [Xiaohongshu website](https://www.rednote.com/) with Chrome's default profile
 
-This project supports macOS only. Opening the app window with `start.sh` requires macOS 13 or later (that requirement comes from the app's `Info.plist`).
+The requirements above are for the local service, which supports macOS only.
 
 If `/usr/bin/python3` is missing, `./install.sh` will tell you to install the macOS Command Line Tools (`xcode-select --install`).
 
@@ -89,14 +100,10 @@ curl 'http://127.0.0.1:18765/search?q=keyword&sort=comprehensive'
 
 On success, it returns note titles and links. You can also give Grok Bot the repository link and ask it to set this up and call the API for you.
 
-## 🖥 start.sh
-
-`./start.sh` runs `open "./Grokbot-RedNote.app"` and opens the app window from the project root. This is not required to start the search service. Get the prebuilt app from [GitHub Releases](https://github.com/HongtianChan/Grokbot-RedNote/releases), unzip it, and place it in the project root. The app is an arm64 build for Apple Silicon (M-chip) Macs only. It will not run on Intel Macs, and other machines may see a Gatekeeper prompt.
-
 ## 🔢 Daily search limit
 
-When you run this project from the public repo, the default is 10 searches per day, resetting at local midnight. For local development or testing, set `GROKBOT_REDNOTE_DEV=1`, or start the service with `--dev`, for no daily cap.
+Running from this repository allows 10 searches per day, resetting at local midnight.
 
 ## 📄 License
 
-This project is licensed under the [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/). See [LICENSE](LICENSE) for the full text.
+This project is licensed under the [MIT License](LICENSE). The plugin is free to add from the marketplace. See [LICENSE](LICENSE) for the full text.

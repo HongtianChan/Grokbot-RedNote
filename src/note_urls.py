@@ -20,8 +20,6 @@ import re
 from urllib.parse import parse_qsl, quote, urlparse
 
 CANONICAL_PREFIX = "https://www.xiaohongshu.com/explore/"
-SESSION_PREFIX = "https://www.rednote.com/discovery/item/"
-
 # Confirmed official share / web note params. xsec_token is the access
 # pass; xsec_source is the official channel marker (app_share, pc_feed,
 # pc_search, ...). Tracking-only share_* / track_* fields are omitted.
@@ -189,28 +187,6 @@ def _is_http_note_url(url: str) -> bool:
     return True
 
 
-def session_open_url(href_or_id: str = "", source_url: str = "", note_id: str = "") -> str:
-    """URL to open in the already-logged-in Chrome session.
-
-    Prefer the original rednote.com href (tokens and all). If all we have
-    is a canonical www.xiaohongshu.com/explore/{id} link, map it back to
-    https://www.rednote.com/discovery/item/{id} and keep any official
-    share params already on the canonical URL.
-    """
-    for candidate in (source_url, href_or_id):
-        text = (candidate or "").strip()
-        if _is_http_note_url(text) and "rednote.com" in text:
-            return text
-    nid = extract_note_id(href_or_id, note_id) or extract_note_id(source_url, note_id)
-    if nid:
-        return _with_share_query(SESSION_PREFIX + nid, source_url, href_or_id)
-    for candidate in (source_url, href_or_id):
-        text = (candidate or "").strip()
-        if _is_http_note_url(text):
-            return text
-    return (source_url or href_or_id or "").strip()
-
-
 def publicize_note(note: dict, url_key: str = "url") -> dict:
     """Set chat-facing url to a local /go link; keep official web_url and source_url."""
     if not isinstance(note, dict):
@@ -243,16 +219,9 @@ def publicize_note(note: dict, url_key: str = "url") -> dict:
 
 
 def publicize_payload(data: dict) -> dict:
-    """Rewrite note URLs on /search, /explore, and /note-style payloads."""
+    """Rewrite search-note URLs to local /go links."""
     if not isinstance(data, dict):
         return data
     for item in data.get("notes") or []:
         publicize_note(item)
-    if data.get("url") or data.get("source_url"):
-        publicize_note(data)
-    if isinstance(data.get("enriched_note"), dict):
-        publicize_note(data["enriched_note"])
-    for portrait in data.get("portraits") or []:
-        if isinstance(portrait, dict) and (portrait.get("note_url") or portrait.get("source_url")):
-            publicize_note(portrait, url_key="note_url")
     return data

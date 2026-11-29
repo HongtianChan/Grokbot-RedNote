@@ -2,14 +2,13 @@
 # -*- coding: utf-8 -*-
 """Drive the already-logged-in Google Chrome session via AppleScript.
 
-Read-only: open a dedicated window, navigate, extract visible fields.
+Read-only: open a dedicated window, run one search, extract the visible notes.
 Never reads cookie files, never touches the official Xiaohongshu app,
-never posts or likes. Profile pages are opened only during an explicit optional enrichment step, and only fields the profile itself shows.
+never posts or likes.
 """
 from __future__ import annotations
 
 import json
-import random
 import subprocess
 import tempfile
 import time
@@ -20,9 +19,6 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parent.parent
 JS_SEARCH = ROOT / "js" / "extract_search.js"
 JS_APPLY_SEARCH_SORT = ROOT / "js" / "apply_search_sort.js"
-JS_NOTE = ROOT / "js" / "extract_note.js"
-JS_EXPLORE = ROOT / "js" / "extract_explore.js"
-JS_PROFILE = ROOT / "js" / "extract_profile.js"
 STATE_DIR = Path.home() / "Library" / "Application Support" / "Grokbot-RedNote"
 WINDOW_STATE = STATE_DIR / "chrome_window.json"
 
@@ -42,8 +38,6 @@ _LIKES_SORT_ALIASES = {
     "最热",
 }
 _COMPREHENSIVE_SORT_ALIASES = {"comprehensive", "综合", "general", "comp"}
-EXPLORE_URL = "https://www.rednote.com/explore"
-NOTE_READY_TIMEOUT = 25
 SEARCH_READY_TIMEOUT = 25
 SEARCH_SORT_SETTLE = 1.8
 
@@ -77,6 +71,45 @@ def build_search_url(keyword: str, sort: Optional[str] = None) -> str:
     if normalize_search_sort(sort) == "likes":
         return url + "&sort=" + SEARCH_SORT_LIKES_PARAM
     return url
+
+
+def parse_likes_count(value) -> Optional[int]:
+    """Turn a card label such as ``12``, ``1.2万``, or ``3k`` into an integer."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(round(value))
+    text = str(value or "").strip().replace(",", "").replace(" ", "")
+    for prefix in ("点赞", "赞"):
+        if text.startswith(prefix):
+            text = text[len(prefix):].strip()
+    if not text:
+        return None
+    mult = 1
+    suffix = text[-1]
+    if suffix in ("万", "w", "W"):
+        mult = 10000
+        text = text[:-1]
+    elif suffix in ("k", "K"):
+        mult = 1000
+        text = text[:-1]
+    text = text.rstrip("+")
+    try:
+        return int(round(float(text) * mult))
+    except ValueError:
+        return None
+
+
+def attach_likes_count(notes: list) -> list:
+    for note in notes:
+        if not isinstance(note, dict) or note.get("likes_count") is not None:
+            continue
+        parsed = parse_likes_count(note.get("likes"))
+        if parsed is not None:
+            note["likes_count"] = parsed
+    return notes
 
 
 def sort_notes_by_likes(notes: list) -> list:
@@ -336,264 +369,3 @@ class ChromeSession:
         if isinstance(result, dict):
             return result
         return {"ok": False, "applied": False, "error": "Unexpected filter script result"}
-
-    def _scroll_active(self, y: int) -> None:
-        try:
-            self._osascript(
-                _script(
-                    'tell application "Google Chrome"',
-                    '    execute active tab of window id %d javascript "window.scrollTo(0, %d); true;"'
-                    % (self.window_id, int(y)),
-                    "end tell",
-                )
-            )
-        except ChromeError:
-            pass
-
-    def sample_explore(self) -> dict:
-        """Open the explore feed and extract visible user notes.
-
-        Scrolls past the first screen so the sample is not just the
-        platform's opening slots. Promoted cards are flagged, not used
-        as official trending input here.
-        """
-        self.navigate(EXPLORE_URL)
-        self.wait_ready(SEARCH_READY_TIMEOUT, extra_settle=2.0)
-        for y in (900, 2000, 3200, 4400):
-            self._scroll_active(y)
-            time.sleep(1.15)
-        data = self.execute_js_file(JS_EXPLORE)
-        if not isinstance(data, dict):
-            raise ChromeError("Unexpected explore result")
-        return data
-
-    def open_note(self, url: str) -> dict:
-        url = (url or "").strip()
-        if not url or not any(host in url for host in ("xiaohongshu.com", "rednote.com")):
-            raise ChromeError("That is not a Xiaohongshu note URL")
-        if "/user/profile/" in url:
-            raise ChromeError("Profile pages are out of scope")
-        self.navigate(url)
-        self.wait_ready(NOTE_READY_TIMEOUT, extra_settle=2.0)
-        data = self.execute_js_file(JS_NOTE)
-        if not isinstance(data, dict):
-            raise ChromeError("Unexpected note result")
-        return data
-
-    def execute_js(self, source: str, timeout: int = 45) -> Any:
-        self.ensure_window()
-        with tempfile.NamedTemporaryFile(
-            "w", suffix=".js", delete=False, encoding="utf-8"
-        ) as handle:
-            handle.write(source)
-            tmp = handle.name
-        try:
-            raw = self._osascript(
-                _script(
-                    'set js to do shell script "/bin/cat " & quoted form of "%s"'
-                    % tmp.replace("\\", "\\\\").replace('"', '\\"'),
-                    'tell application "Google Chrome"',
-                    '    if not (exists window id %d) then error "The reader window was closed"'
-                    % self.window_id,
-                    "    set theResult to execute active tab of window id %d javascript js"
-                    % self.window_id,
-                    '    if theResult is missing value then return ""',
-                    "    return theResult as text",
-                    "end tell",
-                ),
-                timeout=timeout,
-            )
-        finally:
-            Path(tmp).unlink(missing_ok=True)
-        return raw
-
-    def _click_label(self, labels: list[str]) -> str:
-        payload = json.dumps(list(labels), ensure_ascii=False)
-        script = (
-            "(() => { const labels = %s;"
-            " const nodes = Array.from(document.querySelectorAll('a, button, span, div, li'));"
-            " for (const el of nodes) {"
-            "   const t = (el.innerText || el.textContent || '').trim().split('\\n')[0];"
-            "   if (!t || t.length > 20) continue;"
-            "   if (labels.some((l) => t === l || t.startsWith(l + ' ') || t.endsWith(' ' + l))) {"
-            "     el.click(); return t;"
-            "   }"
-            " } return ''; })()"
-        ) % payload
-        try:
-            return (self.execute_js(script) or "").strip()
-        except ChromeError:
-            return ""
-
-    def _refresh_comments(self) -> dict:
-        """Scroll the comment area so more visible rows can be extracted."""
-        try:
-            self._click_label(["评论", "条评论", "Comments", "Comment"])
-            time.sleep(0.6)
-            self._scroll_active(1600)
-            time.sleep(0.8)
-            self.execute_js(
-                "(() => { const box = document.querySelector("
-                "'.comments-container, .comment-list, #comment-container, .list-container');"
-                " if (box) box.scrollTop = box.scrollHeight;"
-                " window.scrollBy(0, 500); return 'ok'; })()"
-            )
-            time.sleep(1.0)
-        except ChromeError:
-            pass
-        data = self.execute_js_file(JS_NOTE)
-        return data if isinstance(data, dict) else {}
-
-    def read_profile(self, url: str, max_posts: int = 8, max_follows: int = 12, max_likes: int = 8) -> dict:
-        """Read a public user profile from the already-logged-in Chrome window.
-
-        Only used by the optional enrichment path. Does not follow, like, or post.
-        Likes and follow lists are included only when the profile shows them.
-        """
-        url = (url or "").strip()
-        if not url or not any(host in url for host in ("xiaohongshu.com", "rednote.com")):
-            raise ChromeError("That is not a Xiaohongshu profile URL")
-        if "/user/profile/" not in url:
-            raise ChromeError("That is not a profile page")
-        self.navigate(url)
-        self.wait_ready(NOTE_READY_TIMEOUT, extra_settle=1.8)
-        data = self.execute_js_file(JS_PROFILE)
-        if not isinstance(data, dict):
-            raise ChromeError("Unexpected profile result")
-        posted = list(data.get("posted") or [])[: max(0, int(max_posts))]
-        data["posted"] = posted
-
-        follows: list = list(data.get("follows") or [])
-        if not follows and data.get("following_public") is not False:
-            clicked = self._click_label(["关注", "Following"])
-            if clicked:
-                time.sleep(1.4)
-                extra = self.execute_js_file(JS_PROFILE)
-                if isinstance(extra, dict):
-                    follows = list(extra.get("follows") or [])
-                    if extra.get("following_public") is False:
-                        data["following_public"] = False
-        data["follows"] = follows[: max(0, int(max_follows))]
-        if data.get("following_public") is None:
-            data["following_public"] = bool(data["follows"])
-
-        liked: list = []
-        likes_public = data.get("likes_public")
-        if likes_public is not False:
-            # Return to the profile root, then open the public likes tab if it exists.
-            clicked = self._click_label(["赞过", "喜欢", "Likes"])
-            if clicked:
-                time.sleep(1.6)
-                extra = self.execute_js_file(JS_PROFILE)
-                if isinstance(extra, dict):
-                    if extra.get("likes_public") is False or extra.get("tab_hint") == "likes-private":
-                        likes_public = False
-                    else:
-                        liked = list(extra.get("posted") or [])
-                        likes_public = True
-            else:
-                likes_public = None
-        data["liked"] = liked[: max(0, int(max_likes))] if likes_public else []
-        data["likes_public"] = bool(likes_public) if likes_public is not None else False
-        if likes_public is None:
-            data["likes_public"] = False
-            data["liked"] = []
-        return data
-
-    def enrich_note(
-        self,
-        url: str,
-        max_commenters: int = 3,
-        max_posts: int = 8,
-        max_follows: int = 12,
-        max_likes: int = 8,
-        pause=None,
-        before_profile=None,
-        after_profile=None,
-        after_note=None,
-    ) -> dict:
-        """Open a note, collect visible comments, then optionally read commenter profiles."""
-        note = self.open_note(url)
-        if after_note:
-            after_note()
-        refreshed = self._refresh_comments()
-        if refreshed.get("comment_items"):
-            note["comment_items"] = refreshed["comment_items"]
-        elif "comment_items" not in note:
-            note["comment_items"] = []
-        items = [c for c in (note.get("comment_items") or []) if isinstance(c, dict)]
-        unique = []
-        seen = set()
-        for item in items:
-            key = item.get("user_id") or item.get("profile_url") or item.get("author")
-            if not key or key in seen:
-                continue
-            if not item.get("profile_url"):
-                continue
-            seen.add(key)
-            unique.append(item)
-        limit = max(0, min(int(max_commenters), 8))
-        portraits = []
-        skipped = []
-        for item in unique[:limit]:
-            if before_profile:
-                before_profile()
-            if pause:
-                pause()
-            try:
-                profile = self.read_profile(
-                    item["profile_url"],
-                    max_posts=max_posts,
-                    max_follows=max_follows,
-                    max_likes=max_likes,
-                )
-            except ChromeError as exc:
-                skipped.append({"user": item.get("author") or item.get("user_id"), "error": str(exc)})
-                if after_profile:
-                    after_profile(ok=False)
-                continue
-            portraits.append(build_portrait(note, item, profile))
-            if after_profile:
-                after_profile(ok=True)
-        note["portraits"] = portraits
-        note["enrichment"] = {
-            "comments_visible": len(items),
-            "commenters_unique": len(unique),
-            "profiles_opened": len(portraits),
-            "skipped": skipped,
-        }
-        return note
-
-
-def build_portrait(note: dict, comment: dict, profile: dict) -> dict:
-    """Combine the note, the comment, and the commenter's public profile."""
-    return {
-        "user_id": profile.get("user_id") or comment.get("user_id") or "",
-        "name": profile.get("name") or comment.get("author") or "",
-        "profile_url": profile.get("profile_url") or comment.get("profile_url") or "",
-        "bio": profile.get("bio") or "",
-        "location": profile.get("location") or "",
-        "followers": profile.get("followers") or "",
-        "following": profile.get("following") or "",
-        "likes_collected": profile.get("likes_collected") or "",
-        "notes_count": profile.get("notes_count") or "",
-        "comment": {
-            "text": comment.get("text") or "",
-            "likes": comment.get("likes") or "",
-            "note_title": note.get("title") or "",
-            "note_url": note.get("url") or "",
-        },
-        "posted": list(profile.get("posted") or []),
-        "follows": list(profile.get("follows") or []),
-        "following_public": bool(profile.get("following_public")),
-        "liked": list(profile.get("liked") or []),
-        "likes_public": bool(profile.get("likes_public")),
-    }
-
-
-
-
-def polite_pause(min_seconds: float = 6.0, max_seconds: float = 10.0) -> float:
-    delay = random.uniform(min_seconds, max_seconds)
-    time.sleep(delay)
-    return delay

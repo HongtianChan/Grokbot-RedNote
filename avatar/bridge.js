@@ -4626,8 +4626,16 @@ var live;
 var strip;
 window.setAvatar = (config) => {
   const target = document.querySelector("#avatar");
-  if (!avatar) avatar = createAvatar2(target, { ...config, size: Math.min(innerWidth, innerHeight) });
-  else avatar.update(config);
+  if (!target) return;
+  const next = { ...config };
+  if (next.reset && avatar) {
+    avatar.destroy();
+    avatar = null;
+  }
+  delete next.reset;
+  const size = Math.min(innerWidth, innerHeight);
+  if (!avatar) avatar = createAvatar2(target, { ...next, size });
+  else avatar.update(next);
 };
 window.renderStill = (config) => renderAvatarPng({ ...config, size: 128 });
 window.prepareLive = (config) => {
