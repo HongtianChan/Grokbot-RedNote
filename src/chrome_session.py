@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Drive the already-logged-in Google Chrome session via AppleScript.
+"""Drive the Mac's default browser via AppleScript.
 
+Google Chrome and Microsoft Edge share one script. Safari uses its own.
 Read-only: open a dedicated window, run one search, extract the visible notes.
 Never reads cookie files, never touches the official Xiaohongshu app,
 never posts or likes.
@@ -130,9 +131,62 @@ def _script(*lines: str) -> str:
     return "\n".join(lines)
 
 
+def classify_browser_path(app_path: str) -> tuple[str, str]:
+    """Map a browser .app path to (kind, AppleScript application name)."""
+    name = Path(app_path or "").name
+    stem = name[:-4] if name.lower().endswith(".app") else name
+    key = stem.casefold()
+    if key == "google chrome":
+        return "chromium", "Google Chrome"
+    if key == "microsoft edge":
+        return "chromium", "Microsoft Edge"
+    if key == "safari":
+        return "safari", "Safari"
+    shown = stem or "unknown"
+    raise ChromeError(
+        "The default browser is %s. Use Google Chrome, Safari, or Microsoft Edge."
+        % shown
+    )
+
+
+def default_browser_path() -> str:
+    """Path of the app macOS opens for https links."""
+    script = _script(
+        'use framework "AppKit"',
+        "set ws to current application's NSWorkspace's sharedWorkspace()",
+        'set targetURL to current application\'s NSURL\'s URLWithString:"https://www.rednote.com/"',
+        "set appURL to ws's URLForApplicationToOpenURL:targetURL",
+        'if appURL is missing value then error "No default browser"',
+        "return (appURL's |path|() as text)",
+    )
+    result = subprocess.run(
+        ["/usr/bin/osascript", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    if result.returncode != 0:
+        err = (result.stderr or result.stdout or "osascript failed").strip()
+        raise ChromeError(err)
+    path = (result.stdout or "").strip()
+    if not path:
+        raise ChromeError("No default browser")
+    return path
+
+
 class ChromeSession:
     def __init__(self) -> None:
         self.window_id: Optional[int] = None
+        self.kind = ""
+        self.app_name = ""
+
+    def _resolve_browser(self) -> None:
+        if self.app_name:
+            return
+        self.kind, self.app_name = classify_browser_path(default_browser_path())
+
+    def _tell(self, *body: str) -> str:
+        return _script('tell application "%s"' % self.app_name, *body, "end tell")
 
     def _osascript(self, script: str, timeout: int = 60) -> str:
         result = subprocess.run(
@@ -147,21 +201,16 @@ class ChromeSession:
         return (result.stdout or "").strip()
 
     def _window_exists(self, window_id: int) -> bool:
-        exists = self._osascript(
-            _script(
-                'tell application "Google Chrome"',
-                "    exists window id %d" % window_id,
-                "end tell",
-            )
-        )
+        exists = self._osascript(self._tell("    exists window id %d" % window_id))
         return exists.lower() == "true"
 
-    def _load_saved_window_id(self) -> Optional[int]:
+    def _load_saved_window(self) -> tuple[Optional[int], str]:
         try:
             data = json.loads(WINDOW_STATE.read_text())
-            return int(data["window_id"])
+            browser = str(data.get("browser") or "Google Chrome")
+            return int(data["window_id"]), browser
         except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
-            return None
+            return None, ""
 
     def _save_window_id(self, window_id: Optional[int]) -> None:
         try:
@@ -171,49 +220,58 @@ class ChromeSession:
                     WINDOW_STATE.unlink()
                 return
             WINDOW_STATE.write_text(
-                json.dumps({"window_id": window_id}) + "\n",
+                json.dumps({"window_id": window_id, "browser": self.app_name}) + "\n",
                 encoding="utf-8",
             )
         except OSError:
             pass
 
-    def _attach_default_chrome(self) -> None:
-        # Use the already-open Default-profile Chrome. Never launch a
-        # separate Chrome with --user-data-dir or a fresh profile.
-        self._osascript(
-            _script(
-                'tell application "Google Chrome"',
-                "    if it is not running then launch",
-                "end tell",
+    def _launch_browser(self) -> None:
+        # Use the already-installed default browser and its normal profile.
+        # Never launch a separate copy with --user-data-dir.
+        self._osascript(self._tell("    if it is not running then launch"))
+
+    def _open_blank_window(self) -> str:
+        if self.kind == "safari":
+            return self._osascript(
+                self._tell(
+                    '    make new document with properties {URL:"about:blank"}',
+                    "    return id of front window",
+                )
+            )
+        return self._osascript(
+            self._tell(
+                "    set w to make new window",
+                '    set URL of active tab of w to "about:blank"',
+                "    return id of w",
             )
         )
 
     def ensure_window(self) -> int:
-        self._attach_default_chrome()
+        self._resolve_browser()
+        self._launch_browser()
         candidates = []
         if self.window_id is not None:
             candidates.append(self.window_id)
-        saved = self._load_saved_window_id()
-        if saved is not None and saved not in candidates:
+        saved, saved_browser = self._load_saved_window()
+        if (
+            saved is not None
+            and saved_browser == self.app_name
+            and saved not in candidates
+        ):
             candidates.append(saved)
         for window_id in candidates:
             if self._window_exists(window_id):
                 self.window_id = window_id
                 self._save_window_id(window_id)
                 return window_id
-        raw = self._osascript(
-            _script(
-                'tell application "Google Chrome"',
-                "    set w to make new window",
-                '    set URL of active tab of w to "about:blank"',
-                "    return id of w",
-                "end tell",
-            )
-        )
+        raw = self._open_blank_window()
         try:
             self.window_id = int(raw)
         except ValueError as exc:
-            raise ChromeError("Could not create a Chrome window: %s" % raw) from exc
+            raise ChromeError(
+                "Could not create a %s window: %s" % (self.app_name, raw)
+            ) from exc
         self._save_window_id(self.window_id)
         return self.window_id
 
@@ -221,12 +279,11 @@ class ChromeSession:
         if self.window_id is None:
             return
         try:
+            self._resolve_browser()
             self._osascript(
-                _script(
-                    'tell application "Google Chrome"',
+                self._tell(
                     "    if (exists window id %d) then close window id %d"
-                    % (self.window_id, self.window_id),
-                    "end tell",
+                    % (self.window_id, self.window_id)
                 )
             )
         except ChromeError:
@@ -234,46 +291,40 @@ class ChromeSession:
         self.window_id = None
         self._save_window_id(None)
 
+    def _tab_ref(self) -> str:
+        if self.kind == "safari":
+            return "current tab of window id %d" % self.window_id
+        return "active tab of window id %d" % self.window_id
+
     def current_url(self) -> str:
         self.ensure_window()
-        return self._osascript(
-            _script(
-                'tell application "Google Chrome"',
-                "    get URL of active tab of window id %d" % self.window_id,
-                "end tell",
-            )
-        )
+        return self._osascript(self._tell("    get URL of %s" % self._tab_ref()))
 
     def current_title(self) -> str:
         self.ensure_window()
+        prop = "name" if self.kind == "safari" else "title"
         return self._osascript(
-            _script(
-                'tell application "Google Chrome"',
-                "    get title of active tab of window id %d" % self.window_id,
-                "end tell",
-            )
+            self._tell("    get %s of %s" % (prop, self._tab_ref()))
         )
 
     def is_loading(self) -> bool:
         self.ensure_window()
-        raw = self._osascript(
-            _script(
-                'tell application "Google Chrome"',
-                "    get loading of active tab of window id %d" % self.window_id,
-                "end tell",
+        if self.kind == "safari":
+            raw = self._osascript(
+                self._tell(
+                    '    do JavaScript "document.readyState" in %s' % self._tab_ref()
+                )
             )
-        )
+            return raw.lower() != "complete"
+        raw = self._osascript(self._tell("    get loading of %s" % self._tab_ref()))
         return raw.lower() == "true"
 
     def navigate(self, url: str) -> None:
         self.ensure_window()
         escaped = url.replace("\\", "\\\\").replace('"', '\\"')
         self._osascript(
-            _script(
-                'tell application "Google Chrome"',
-                '    set URL of active tab of window id %d to "%s"'
-                % (self.window_id, escaped),
-                "end tell",
+            self._tell(
+                '    set URL of %s to "%s"' % (self._tab_ref(), escaped)
             )
         )
 
@@ -302,15 +353,24 @@ class ChromeSession:
             handle.write(js_path.read_text(encoding="utf-8"))
             tmp = handle.name
         try:
+            if self.kind == "safari":
+                run_js = (
+                    "    set theResult to do JavaScript js in current tab of window id %d"
+                    % self.window_id
+                )
+            else:
+                run_js = (
+                    "    set theResult to execute active tab of window id %d javascript js"
+                    % self.window_id
+                )
             raw = self._osascript(
                 _script(
                     'set js to do shell script "/bin/cat " & quoted form of "%s"'
                     % tmp.replace("\\", "\\\\").replace('"', '\\"'),
-                    'tell application "Google Chrome"',
+                    'tell application "%s"' % self.app_name,
                     '    if not (exists window id %d) then error "The reader window was closed"'
                     % self.window_id,
-                    "    set theResult to execute active tab of window id %d javascript js"
-                    % self.window_id,
+                    run_js,
                     '    if theResult is missing value then return ""',
                     "    return theResult as text",
                     "end tell",
@@ -320,7 +380,7 @@ class ChromeSession:
         finally:
             Path(tmp).unlink(missing_ok=True)
         if not raw:
-            raise ChromeError("Chrome returned no data from the page script")
+            raise ChromeError("The browser returned no data from the page script")
         try:
             return json.loads(raw)
         except json.JSONDecodeError as exc:
@@ -339,14 +399,17 @@ class ChromeSession:
             sort_filter = self._apply_search_sort()
             time.sleep(SEARCH_SORT_SETTLE)
         try:
-            self._osascript(
-                _script(
-                    'tell application "Google Chrome"',
-                    '    execute active tab of window id %d javascript "window.scrollTo(0, 900); true;"'
-                    % self.window_id,
-                    "end tell",
+            if self.kind == "safari":
+                scroll = (
+                    '    do JavaScript "window.scrollTo(0, 900); true;" in current tab of window id %d'
+                    % self.window_id
                 )
-            )
+            else:
+                scroll = (
+                    '    execute active tab of window id %d javascript "window.scrollTo(0, 900); true;"'
+                    % self.window_id
+                )
+            self._osascript(self._tell(scroll))
             time.sleep(1.4)
         except ChromeError:
             pass

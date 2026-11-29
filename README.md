@@ -32,7 +32,7 @@ English | [中文](README.zh.md)
 </div>
 
 > [!IMPORTANT]
-> This is an **unofficial** tool, and it is open source (this takes work, tips welcome -v-). It uses your already signed-in Chrome session to open Xiaohongshu, and has no partnership or authorization with Xiaohongshu or xAI.
+> This is an **unofficial** tool, and it is open source (this takes work, tips welcome -v-). It uses the default browser where you are already signed in to open Xiaohongshu, and has no partnership or authorization with Xiaohongshu or xAI.
 
 ## What it is
 
@@ -42,14 +42,14 @@ The public repo allows 10 searches a day.
 
 ## Privacy
 
-Search runs on your Mac. The local service listens only on `127.0.0.1`. It opens Xiaohongshu in the Chrome profile you are already signed in to, so that search is sent to Xiaohongshu the same way as a search you type in the browser. The query, note titles, and links are not sent to the author's server. The daily count stays on this Mac. There is no account system.
+Search runs on your Mac. The local service listens only on `127.0.0.1`. It opens Xiaohongshu in the default browser you are already signed in to (Google Chrome, Safari, or Microsoft Edge), so that search is sent to Xiaohongshu the same way as a search you type yourself. The query, note titles, and links are not sent to the author's server. The daily count stays on this Mac. There is no account system.
 
 ## Marketplace review
 
-Review needs the local service and a signed-in Chrome.
+Review needs the local service and a signed-in default browser.
 
 1. Install the plugin in Grok Bot from this repository, and run the service on this Mac.
-2. Sign in to the Xiaohongshu website once in Chrome.
+2. Sign in to the Xiaohongshu website once in the default browser (Google Chrome, Safari, or Microsoft Edge).
 3. Tell the Bot a search, for example: fill light for a selfie at home.
 4. A successful reply lists at most 20 note titles and links, and does not search a second time.
 
@@ -59,7 +59,7 @@ Author: Hongtian Chan ([chenhongtian.com](https://chenhongtian.com/), also calle
 
 - System `/usr/bin/python3`, version 3.9 or later; no `pip install` needed. The search service itself only requires this version of Python
 - `curl` (`install.sh` uses it to check whether the service is up)
-- First sign in to the [Xiaohongshu website](https://www.rednote.com/) with Chrome's default profile
+- First sign in to the [Xiaohongshu website](https://www.rednote.com/) in the default browser. Google Chrome, Safari, and Microsoft Edge are supported.
 
 The requirements above are for the local service, which supports macOS only.
 
