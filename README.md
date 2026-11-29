@@ -8,7 +8,7 @@ English | [中文](README.zh.md)
 
 <p><strong>Hey human, this is not for you.</strong></p>
 
-<p><strong>Made for Grok Bot: one Xiaohongshu search on this Mac, at most 20 note titles and links, then it stops.</strong></p>
+<p><strong>A plugin for Grok Bot: search Xiaohongshu in the browser where the account is already signed in, collect the titles and links, and send them back into the Grok Bot chat.</strong></p>
 
 <table align="center">
 <tr>
@@ -36,7 +36,7 @@ English | [中文](README.zh.md)
 
 ## 🧭 What it is
 
-Grokbot-RedNote is a bridge. Grok Bot calls the local service, which searches Xiaohongshu once through the Chrome account already signed in on this Mac. The default order is most liked. It keeps the first screen, at most 20 notes, returns titles and links, and stops. It does not open notes, turn the page, or judge what the notes mean.
+Grokbot-RedNote is a plugin for Grok Bot. It searches Xiaohongshu in the browser where the account is already signed in, collects the titles and links, and sends them back into the Grok Bot chat. On this Mac it runs one search, keeps the first screen, at most 20 most-liked notes, then stops. It does not open notes, turn the page, or judge what the notes mean.
 
 The public repo allows 10 searches a day.
 
