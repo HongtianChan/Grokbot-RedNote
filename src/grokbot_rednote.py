@@ -29,7 +29,7 @@ from chrome_session import (  # noqa: E402
     sort_notes_by_likes,
 )
 from note_urls import publicize_payload, resolve_go_location  # noqa: E402
-from rate_limit import RateLimitError, consume_search, set_cli_dev, set_cli_tier, status_payload  # noqa: E402
+from rate_limit import RateLimitError, consume_search, set_cli_dev, status_payload  # noqa: E402
 from local_crypto import migrate_state_dir  # noqa: E402
 
 SERVICE_HOST = "127.0.0.1"
@@ -391,18 +391,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Read-only Xiaohongshu bridge for macOS")
     parser.add_argument("--service", action="store_true", help="Run the localhost HTTP service")
     parser.add_argument(
-        "--tier",
-        choices=["free", "paid", "normal", "subscribed"],
-        default=None,
-        help="Daily search-limit tier (default free / 10 per day)",
-    )
-    parser.add_argument(
         "--dev",
         action="store_true",
         help="Disable the daily search cap on this machine",
     )
     args = parser.parse_args()
-    set_cli_tier(args.tier)
     set_cli_dev(args.dev)
     return _service_only()
 

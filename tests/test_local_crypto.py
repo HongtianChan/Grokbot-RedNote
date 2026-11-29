@@ -29,8 +29,8 @@ class LocalCryptoTests(unittest.TestCase):
 
     def test_plaintext_still_readable(self):
         path = self.tmp / "legacy.json"
-        path.write_text('{"tier": "paid"}\n', encoding="utf-8")
-        self.assertEqual(local_crypto.read_json(path)["tier"], "paid")
+        path.write_text('{"searches": 1}\n', encoding="utf-8")
+        self.assertEqual(local_crypto.read_json(path)["searches"], 1)
 
     def test_migrate_encrypts_plaintext_in_place(self):
         path = self.tmp / "state.json"

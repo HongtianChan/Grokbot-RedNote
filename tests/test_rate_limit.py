@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Daily search cap, persistence, machine binding, and tier tests."""
+"""Daily search cap, persistence, and machine binding."""
 from __future__ import annotations
 
 import json
@@ -23,9 +23,7 @@ class RateLimitTests(unittest.TestCase):
         self.tmpdir = tempfile.TemporaryDirectory()
         root = Path(self.tmpdir.name)
         rate_limit.configure_paths(root / "state", root / "shadow")
-        rate_limit.set_cli_tier(None)
         rate_limit.set_cli_dev(False)
-        os.environ.pop("GROKBOT_REDNOTE_TIER", None)
         os.environ.pop("GROKBOT_REDNOTE_DEV", None)
         self.machine_patch = mock.patch.object(
             rate_limit, "machine_fingerprint", return_value="machine-test-aaa"
@@ -37,9 +35,7 @@ class RateLimitTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.machine_patch.stop()
         self.today_patch.stop()
-        rate_limit.set_cli_tier(None)
         rate_limit.set_cli_dev(False)
-        os.environ.pop("GROKBOT_REDNOTE_TIER", None)
         os.environ.pop("GROKBOT_REDNOTE_DEV", None)
         self.tmpdir.cleanup()
 
@@ -55,15 +51,6 @@ class RateLimitTests(unittest.TestCase):
         self.assertTrue(caught.exception.payload["limit_reached"])
         self.assertEqual(caught.exception.payload["searches_used"], 10)
         self.assertEqual(rate_limit.remaining()["searches_left"], 0)
-
-    def test_paid_cap_is_200(self) -> None:
-        rate_limit.set_cli_tier("paid")
-        for _ in range(200):
-            rate_limit.consume_search()
-        with self.assertRaises(rate_limit.RateLimitError) as caught:
-            rate_limit.consume_search()
-        self.assertEqual(caught.exception.payload["search_cap"], 200)
-        self.assertEqual(caught.exception.payload["tier"], "paid")
 
     def test_count_survives_reload(self) -> None:
         rate_limit.consume_search()
@@ -116,17 +103,6 @@ class RateLimitTests(unittest.TestCase):
         rate_limit.SHADOW_FILE.write_text(json.dumps(alien), encoding="utf-8")
         self.assertEqual(rate_limit.remaining()["searches_used"], 0)
 
-    def test_subscription_file_selects_paid(self) -> None:
-        rate_limit.SUBSCRIPTION_FILE.parent.mkdir(parents=True, exist_ok=True)
-        rate_limit.SUBSCRIPTION_FILE.write_text('{"tier": "paid"}\n', encoding="utf-8")
-        self.assertEqual(rate_limit.current_tier(), "paid")
-        self.assertEqual(rate_limit.search_cap(), 200)
-
-    def test_env_tier_selects_paid(self) -> None:
-        os.environ["GROKBOT_REDNOTE_TIER"] = "paid"
-        self.assertEqual(rate_limit.current_tier(), "paid")
-        self.assertEqual(rate_limit.search_cap(), 200)
-
     def test_default_without_flags_is_ten(self) -> None:
         self.assertEqual(rate_limit.current_tier(), "free")
         self.assertEqual(rate_limit.search_cap(), 10)
@@ -156,18 +132,6 @@ class RateLimitTests(unittest.TestCase):
         self.assertIsNone(rate_limit.search_cap())
         rate_limit.consume_search()
         self.assertTrue(rate_limit.remaining()["unlimited"])
-
-    def test_explicit_paid_wins_over_dev(self) -> None:
-        os.environ["GROKBOT_REDNOTE_DEV"] = "1"
-        rate_limit.set_cli_tier("paid")
-        self.assertEqual(rate_limit.current_tier(), "paid")
-        self.assertEqual(rate_limit.search_cap(), 200)
-
-    def test_explicit_free_wins_over_dev(self) -> None:
-        os.environ["GROKBOT_REDNOTE_DEV"] = "1"
-        rate_limit.set_cli_tier("free")
-        self.assertEqual(rate_limit.current_tier(), "free")
-        self.assertEqual(rate_limit.search_cap(), 10)
 
 
 if __name__ == "__main__":

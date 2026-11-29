@@ -263,14 +263,7 @@ def migrate_file(path: Path) -> str:
 
 
 KNOWN_DATA_FILES = (
-    "learn.jsonl",
-    "learn.jsonl.bak",
-    "weights.json",
-    "weights.json.bak",
-    "settings.json",
     "state.json",
-    "subscription.json",
-    "subscription.key",
 )
 
 

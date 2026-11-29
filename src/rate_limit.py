@@ -2,12 +2,10 @@
 # -*- coding: utf-8 -*-
 """Daily search caps, persisted on this machine and reset at local midnight.
 
-The default (a checkout of the public repo, with no tier flag, no
-GROKBOT_REDNOTE_TIER, and no subscription.json) is FREE_SEARCH_CAP searches
-per local day. Paid accounts get PAID_SEARCH_CAP. Local development or
-testing can set GROKBOT_REDNOTE_DEV=1 or pass --dev for no daily cap.
-Presence of a .git directory is not treated as dev mode, because a normal
-clone of the public repo has one too.
+A checkout of the public repo allows FREE_SEARCH_CAP searches per local day.
+Local development or testing can set GROKBOT_REDNOTE_DEV=1 or pass --dev
+for no daily cap. Presence of a .git directory is not treated as dev mode,
+because a normal clone of the public repo has one too.
 
 The count lives outside the git checkout so restarting the app or recloning
 the repo does not reset it. A signed shadow copy makes a casual edit or
@@ -18,7 +16,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import os
 import socket
 import subprocess
@@ -27,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from local_crypto import read_json, read_text, write_json
+from local_crypto import read_json, write_json
 
 try:
     from zoneinfo import ZoneInfo
@@ -35,19 +32,15 @@ except ImportError:  # pragma: no cover - macOS 3.9+ has zoneinfo
     ZoneInfo = None  # type: ignore
 
 FREE_SEARCH_CAP = 10
-PAID_SEARCH_CAP = 200
 
 STATE_DIR = Path.home() / "Library" / "Application Support" / "Grokbot-RedNote"
 STATE_FILE = STATE_DIR / "state.json"
 SHADOW_DIR = Path.home() / "Library" / "Caches" / "Grokbot-RedNote"
 SHADOW_FILE = SHADOW_DIR / "usage.json"
-SUBSCRIPTION_FILE = STATE_DIR / "subscription.json"
-SUBSCRIPTION_KEY = STATE_DIR / "subscription.key"
 
 # Not a server secret: it only flags casual edits of the JSON files.
 _APP_SALT = b"grokbot-rednote-usage-v1"
 _LOCK = threading.Lock()
-_cli_tier: Optional[str] = None
 _cli_dev: bool = False
 
 
@@ -60,18 +53,10 @@ class RateLimitError(RuntimeError):
 def configure_paths(state_dir: Path, shadow_dir: Optional[Path] = None) -> None:
     """Point storage at a temporary directory (for tests)."""
     global STATE_DIR, STATE_FILE, SHADOW_DIR, SHADOW_FILE
-    global SUBSCRIPTION_FILE, SUBSCRIPTION_KEY
     STATE_DIR = Path(state_dir)
     STATE_FILE = STATE_DIR / "state.json"
     SHADOW_DIR = Path(shadow_dir) if shadow_dir is not None else (STATE_DIR / "cache")
     SHADOW_FILE = SHADOW_DIR / "usage.json"
-    SUBSCRIPTION_FILE = STATE_DIR / "subscription.json"
-    SUBSCRIPTION_KEY = STATE_DIR / "subscription.key"
-
-
-def set_cli_tier(value: Optional[str]) -> None:
-    global _cli_tier
-    _cli_tier = _normalize_tier(value)
 
 
 def set_cli_dev(value: bool = False) -> None:
@@ -140,47 +125,7 @@ def _hardware_identity() -> str:
     return socket.gethostname() or "unknown-host"
 
 
-def _normalize_tier(value: Any) -> Optional[str]:
-    if value is None:
-        return None
-    text = str(value).strip().lower()
-    if not text:
-        return None
-    if text in {"paid", "subscribed", "subscription", "pro", "premium"}:
-        return "paid"
-    if text in {"free", "normal", "default"}:
-        return "free"
-    return None
-
-
-def _tier_from_file() -> Optional[str]:
-    for path in (SUBSCRIPTION_FILE, SUBSCRIPTION_KEY):
-        if not path.is_file():
-            continue
-        try:
-            raw = read_text(path, default="").strip()
-        except OSError:
-            continue
-        if not raw:
-            continue
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError:
-            data = raw
-        if isinstance(data, dict):
-            return _normalize_tier(data.get("tier") or data.get("plan") or data.get("key"))
-        return _normalize_tier(data)
-    return None
-
-
 def current_tier() -> str:
-    for candidate in (_cli_tier, os.environ.get("GROKBOT_REDNOTE_TIER"), _tier_from_file()):
-        # CLI is already normalized; env and file may not be.
-        if candidate in {"free", "paid"}:
-            return str(candidate)
-        normalized = _normalize_tier(candidate)
-        if normalized:
-            return normalized
     if dev_mode_enabled():
         return "dev"
     return "free"
@@ -188,8 +133,6 @@ def current_tier() -> str:
 
 def search_cap(tier: Optional[str] = None) -> Optional[int]:
     chosen = tier or current_tier()
-    if chosen == "paid":
-        return PAID_SEARCH_CAP
     if chosen == "dev":
         return None
     return FREE_SEARCH_CAP
@@ -291,7 +234,6 @@ def remaining() -> dict[str, Any]:
             "unlimited": unlimited,
             "reset_tz": tz_name(),
             "free_search_cap": FREE_SEARCH_CAP,
-            "paid_search_cap": PAID_SEARCH_CAP,
         }
 
 
@@ -348,7 +290,6 @@ def _denied_payload(state: dict[str, Any], cap: int) -> dict[str, Any]:
         "searches_left": 0,
         "reset_tz": tz_name(),
         "free_search_cap": FREE_SEARCH_CAP,
-        "paid_search_cap": PAID_SEARCH_CAP,
     }
 
 
