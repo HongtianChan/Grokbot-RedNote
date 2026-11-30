@@ -27,7 +27,7 @@ English | [中文](README.zh.md)
 
 <p>Still in development. If you find a bug, feel free to message me on Xiaohongshu. Compliments are welcome too~ -v-</p>
 
-<p><sub>macOS only · in development</sub></p>
+<p><sub>macOS available · in development</sub></p>
 
 </div>
 
