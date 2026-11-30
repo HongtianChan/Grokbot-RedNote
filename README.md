@@ -96,7 +96,7 @@ Keep the service running, and let Grok Bot call the local search API, for exampl
 curl 'http://127.0.0.1:18765/search?q=keyword'
 ```
 
-The default is Xiaohongshu's Most Liked (最多点赞) filter. Searches from Grok Bot also include `sort=likes` automatically, so you do not have to ask for that ordering. To use Comprehensive (综合) instead, add `sort=comprehensive` or `sort=综合`:
+The default is Xiaohongshu's Most Liked filter. Searches from Grok Bot also include `sort=likes` automatically, so you do not have to ask for that ordering. To use Comprehensive instead, add `sort=comprehensive` or `sort=综合`:
 
 ```sh
 curl 'http://127.0.0.1:18765/search?q=keyword&sort=comprehensive'
