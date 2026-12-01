@@ -52,21 +52,35 @@
     }
     #stage-area {
       position: relative;
-      width: 132px;
-      height: 148px;
-      flex: 0 0 148px;
+      width: 188px;
+      height: 184px;
+      flex: 0 0 184px;
       cursor: pointer;
       -webkit-app-region: no-drag;
     }
     #actor-slot {
+      --bot-scale: 0.84;
       position: absolute;
       left: 50%;
-      top: 0;
+      /* Bottom-origin scale leaves empty space above the body; pull the slot up so the head stays at the stage top. */
+      top: calc(200px * (var(--bot-scale) - 1));
       width: 200px;
       height: 200px;
       margin-left: -100px;
-      transform: scale(0.66);
-      transform-origin: top center;
+      transform: scale(var(--bot-scale));
+      transform-origin: center bottom;
+    }
+    #actor-slot.hop {
+      animation: bot-hop 0.68s linear both;
+    }
+    @keyframes bot-hop {
+      0%, 100% { transform: translateY(0) scale(var(--bot-scale)); }
+      14% { transform: translateY(7px) scale(calc(var(--bot-scale) * 1.1), calc(var(--bot-scale) * 0.82)); }
+      34% { transform: translateY(-30px) scale(calc(var(--bot-scale) * 0.88), calc(var(--bot-scale) * 1.16)); }
+      48% { transform: translateY(-32px) scale(calc(var(--bot-scale) * 0.96), calc(var(--bot-scale) * 1.06)); }
+      64% { transform: translateY(5px) scale(calc(var(--bot-scale) * 1.1), calc(var(--bot-scale) * 0.78)); }
+      78% { transform: translateY(-12px) scale(calc(var(--bot-scale) * 0.92), calc(var(--bot-scale) * 1.1)); }
+      90% { transform: translateY(2px) scale(calc(var(--bot-scale) * 1.06), calc(var(--bot-scale) * 0.92)); }
     }
     #path {
       position: absolute;
@@ -164,7 +178,7 @@
     #status {
       margin-top: 4px;
       min-height: 1.2em;
-      max-width: 168px;
+      max-width: 200px;
       font: 11px/1.35 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
       color: #f3f4f6;
       letter-spacing: 0.04em;
@@ -176,7 +190,7 @@
     #quota {
       margin-top: 2px;
       min-height: 1.2em;
-      max-width: 132px;
+      max-width: 200px;
       font: 11px/1.35 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
       color: rgba(243, 244, 246, 0.62);
       letter-spacing: 0.04em;
@@ -225,6 +239,7 @@
       50% { transform: translateY(3px) rotate(2deg); }
     }
     @media (prefers-reduced-motion: reduce) {
+      #actor-slot.hop { animation: none; }
       #actor-slot.crying #actor-motion { animation: none; }
       #actor-slot.crying .tear {
         animation: none;

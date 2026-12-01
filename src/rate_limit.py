@@ -16,26 +16,21 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
-import socket
-import subprocess
 import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
-from local_crypto import read_json, write_json
-
-try:
-    from zoneinfo import ZoneInfo
-except ImportError:  # pragma: no cover - macOS 3.9+ has zoneinfo
-    ZoneInfo = None  # type: ignore
+from platform_host import current_cache_dir, current_state_dir, hardware_identity
 
 FREE_SEARCH_CAP = 10
 
-STATE_DIR = Path.home() / "Library" / "Application Support" / "Grokbot-RedNote"
+STATE_DIR = current_state_dir()
 STATE_FILE = STATE_DIR / "state.json"
-SHADOW_DIR = Path.home() / "Library" / "Caches" / "Grokbot-RedNote"
+SHADOW_DIR = current_cache_dir()
 SHADOW_FILE = SHADOW_DIR / "usage.json"
 
 # Not a server secret: it only flags casual edits of the JSON files.
@@ -80,15 +75,11 @@ def local_tzinfo():
             return tz
     except Exception:
         pass
-    if ZoneInfo is not None:
-        return ZoneInfo("Asia/Macau")
-    return None
+    return ZoneInfo("Asia/Macau")
 
 
 def tz_name() -> str:
     tz = local_tzinfo()
-    if tz is None:
-        return "local"
     label = getattr(tz, "key", None) or getattr(tz, "zone", None)
     if label:
         return str(label)
@@ -97,10 +88,7 @@ def tz_name() -> str:
 
 
 def today_key() -> str:
-    tz = local_tzinfo()
-    if tz is not None:
-        return datetime.now(tz).date().isoformat()
-    return datetime.now().date().isoformat()
+    return datetime.now(local_tzinfo()).date().isoformat()
 
 
 def machine_fingerprint() -> str:
@@ -109,20 +97,7 @@ def machine_fingerprint() -> str:
 
 
 def _hardware_identity() -> str:
-    try:
-        result = subprocess.run(
-            ["/usr/sbin/ioreg", "-d2", "-c", "IOPlatformExpertDevice"],
-            capture_output=True,
-            text=True,
-            timeout=3,
-        )
-        if result.returncode == 0:
-            for line in result.stdout.splitlines():
-                if "IOPlatformUUID" in line and "=" in line:
-                    return line.split("=", 1)[1].strip().strip('"')
-    except Exception:
-        pass
-    return socket.gethostname() or "unknown-host"
+    return hardware_identity()
 
 
 def current_tier() -> str:
@@ -172,12 +147,19 @@ def _valid_record(data: Any, machine: str, today: str, cap: int) -> Optional[dic
 
 
 def _read_json(path: Path) -> Any:
-    return read_json(path, default=None)
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_json(path, payload)
+    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def load_state() -> dict[str, Any]:

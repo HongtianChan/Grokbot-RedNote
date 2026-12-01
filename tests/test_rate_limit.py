@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
-import sys
 from unittest import mock
 
 SRC = Path(__file__).resolve().parents[1] / "src"
@@ -16,6 +16,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 import rate_limit
+from platform_host import current_cache_dir, current_state_dir
 
 
 class RateLimitTests(unittest.TestCase):
@@ -37,6 +38,7 @@ class RateLimitTests(unittest.TestCase):
         self.today_patch.stop()
         rate_limit.set_cli_dev(False)
         os.environ.pop("GROKBOT_REDNOTE_DEV", None)
+        rate_limit.configure_paths(current_state_dir(), current_cache_dir())
         self.tmpdir.cleanup()
 
     def test_free_cap_is_10_and_eleventh_is_denied(self) -> None:
@@ -80,11 +82,16 @@ class RateLimitTests(unittest.TestCase):
         self.assertEqual(rate_limit.remaining()["searches_used"], 4)
         self.assertTrue(rate_limit.STATE_FILE.is_file())
 
+    def test_state_file_is_plain_json(self) -> None:
+        rate_limit.consume_search()
+        raw = rate_limit.STATE_FILE.read_bytes()
+        self.assertFalse(raw.startswith(b"GRNE1"))
+        self.assertIn(b'"searches"', raw)
+
     def test_tampered_primary_fails_closed_without_shadow(self) -> None:
         rate_limit.consume_search()
         rate_limit.SHADOW_FILE.unlink()
-        from local_crypto import read_json
-        data = read_json(rate_limit.STATE_FILE)
+        data = json.loads(rate_limit.STATE_FILE.read_text(encoding="utf-8"))
         data["searches"] = 0
         rate_limit.STATE_FILE.write_text(json.dumps(data), encoding="utf-8")
         info = rate_limit.remaining()

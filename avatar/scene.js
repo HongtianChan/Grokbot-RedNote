@@ -239,18 +239,19 @@ function settleIdle() {
       if (token !== seq) return;
       if (phase !== "idle") return;
       showLiveStatus("");
+      paint("idle", true);
     }, DONE_HOLD_MS);
   } else {
     showLiveStatus("");
   }
   if (window.setAvatar) {
-    paint("idle", true);
+    paint(finishedSearch ? "happy" : "idle", true);
     return;
   }
   void waitForSetAvatar().then((ok) => {
     if (!ok || token !== seq) return;
     if (phase !== "idle") return;
-    paint("idle", true);
+    paint(finishedSearch ? "happy" : "idle", true);
   });
 }
 
@@ -514,11 +515,27 @@ function setChatOpen(open) {
   if (langButton) langButton.setAttribute("aria-hidden", open ? "false" : "true");
 }
 
+function playBotHop() {
+  if (!actorSlot) return;
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  actorSlot.classList.remove("hop");
+  void actorSlot.offsetWidth;
+  actorSlot.classList.add("hop");
+}
+
 function bindChatToggle() {
   const stage = document.getElementById("stage-area");
   if (!stage || stage.dataset.chatBound === "1") return;
   stage.dataset.chatBound = "1";
+  if (actorSlot && actorSlot.dataset.hopBound !== "1") {
+    actorSlot.dataset.hopBound = "1";
+    actorSlot.addEventListener("animationend", (event) => {
+      if (event.target !== actorSlot || event.animationName !== "bot-hop") return;
+      actorSlot.classList.remove("hop");
+    });
+  }
   const toggle = () => {
+    playBotHop();
     const mid = document.getElementById("mid");
     setChatOpen(!(mid && mid.classList.contains("chat")));
   };

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 import threading
 import traceback
@@ -19,18 +18,21 @@ SRC_DIR = Path(__file__).resolve().parent
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from chrome_session import (  # noqa: E402
+from search_query import (  # noqa: E402
     ChromeError,
-    ChromeSession,
-    normalize_search_sort,
-    prepare_search_request,
     attach_likes_count,
     parse_likes_count,
+    plan_retrieval,
     sort_notes_by_likes,
 )
 from note_urls import publicize_payload, resolve_go_location  # noqa: E402
+from platform_host import focus_companion  # noqa: E402
 from rate_limit import RateLimitError, consume_search, set_cli_dev, status_payload  # noqa: E402
-from local_crypto import migrate_state_dir  # noqa: E402
+
+if sys.platform == "win32":
+    from windows_browser import WindowsChromeSession as ChromeSession  # noqa: E402
+else:
+    from chrome_session import ChromeSession  # noqa: E402
 
 SERVICE_HOST = "127.0.0.1"
 SERVICE_PORT = 18765
@@ -206,51 +208,57 @@ def _avatar_file(url_path: str) -> Optional[Path]:
     return candidate
 
 
+def access_log_line(method: str, target: str) -> str:
+    """Route only. The query string can contain the search words."""
+    path = urlparse(target).path or "/"
+    return "%s %s" % ((method or "GET").upper(), path)
+
+
 def _bring_gui_forward() -> None:
-    try:
-        subprocess.Popen(
-            ["open", "./Grokbot-RedNote.app"],
-            cwd=str(ROOT),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-    except OSError as exc:
-        sys.stderr.write("[Grokbot-RedNote] could not open GUI: %s\n" % exc)
+    focus_companion(ROOT)
 
 
 def _run_search(keyword: str, sort: Optional[str] = None) -> dict:
     original = (keyword or "").strip()
-    search_input, sort = prepare_search_request(original, sort)
-    if not search_input:
+    plan = plan_retrieval(original, sort)
+    sort_key = plan["sort"]
+    if plan["mode"] == "search" and not plan["keyword"]:
         raise ValueError("Type a keyword first")
     _bring_gui_forward()
     _set_error("")
-    _set_activity("search", original or search_input)
+    _set_activity("search", original or plan["keyword"])
+    data: dict = {}
     try:
         with _lock:
-            data = _session.search(search_input, sort=sort)
+            data = _session.search(original, sort=sort)
     finally:
+        # A sign-in window was just brought forward. Leave it there.
+        if not data.get("loginWall"):
+            _bring_gui_forward()
         _set_activity(None)
     data["query"] = original
-    data["keyword"] = search_input
+    data["keyword"] = plan["keyword"]
+    data["retrieval"] = plan["mode"]
     data["stopped"] = True
     data["stop"] = "first_screen"
     data["cap"] = SEARCH_NOTE_CAP
     data = publicize_payload(data)
     notes = data.get("notes") if isinstance(data.get("notes"), list) else []
     notes = attach_likes_count(notes)
-    if sort == "likes":
+    if sort_key == "likes":
         notes = sort_notes_by_likes(notes)
     data["notes"] = notes[:SEARCH_NOTE_CAP]
     data["count"] = len(data["notes"])
-    if sort:
-        data["sort"] = sort
+    if sort_key:
+        data["sort"] = sort_key
     _remember_results(data)
     return data
 
 
 class LocalHandler(BaseHTTPRequestHandler):
+    def log_request(self, _code: object = "-", _size: object = "-") -> None:
+        sys.stderr.write("[Grokbot-RedNote] %s\n" % access_log_line(self.command, self.path))
+
     def log_message(self, fmt: str, *args) -> None:  # noqa: A003
         sys.stderr.write("[Grokbot-RedNote] " + (fmt % args) + "\n")
 
@@ -332,11 +340,15 @@ class LocalHandler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     return self._send(400, {"ok": False, "error": str(exc)})
                 return self._send_redirect(location)
-            if path == "/search":
-                keyword = (query.get("q") or query.get("keyword") or [""])[0]
-                sort = normalize_search_sort((query.get("sort") or query.get("sort_by") or [""])[0])
+            if path in ("/search", "/browse"):
+                keyword = ""
+                if path == "/search":
+                    keyword = (query.get("q") or query.get("keyword") or [""])[0]
+                raw_sort = (query.get("sort") or query.get("sort_by") or [None])[0]
+                if isinstance(raw_sort, str):
+                    raw_sort = raw_sort.strip() or None
                 consume_search()
-                data = _run_search(keyword, sort=sort)
+                data = _run_search(keyword, sort=raw_sort)
                 _set_error("")
                 return self._send(200, data)
             return self._send(404, {"ok": False, "error": "Unknown route"})
@@ -367,13 +379,9 @@ class LocalHandler(BaseHTTPRequestHandler):
 
 
 def _service_only() -> int:
-    try:
-        migrate_state_dir()
-    except Exception:
-        traceback.print_exc()
     server = ThreadingHTTPServer((SERVICE_HOST, SERVICE_PORT), LocalHandler)
     print(
-        "Grokbot-RedNote service on http://%s:%d  (GET /health /search?q= )"
+        "Grokbot-RedNote service on http://%s:%d  (GET /health /browse /search)"
         % (SERVICE_HOST, SERVICE_PORT),
         flush=True,
     )
@@ -388,7 +396,7 @@ def _service_only() -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Read-only Xiaohongshu bridge for macOS")
+    parser = argparse.ArgumentParser(description="Read-only Xiaohongshu bridge")
     parser.add_argument("--service", action="store_true", help="Run the localhost HTTP service")
     parser.add_argument(
         "--dev",

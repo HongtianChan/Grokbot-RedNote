@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Default-browser mapping. Does not launch a browser."""
+"""Hidden macOS browser launch. Does not launch a browser."""
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -12,21 +13,141 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from chrome_session import ChromeError, classify_browser_path  # noqa: E402
+from chrome_session import (  # noqa: E402
+    ChromeSession,
+    background_target_params,
+    choose_mac_browser,
+    hidden_open_command,
+    installed_mac_browsers,
+    process_visibility_script,
+)
+from search_query import ChromeError  # noqa: E402
+from windows_browser import DEBUG_PORT  # noqa: E402
 
 
-class ClassifyBrowserPathTests(unittest.TestCase):
-    def test_chrome_edge_and_safari(self):
-        cases = (
-            ("/Applications/Google Chrome.app", "chromium", "Google Chrome"),
-            ("/Applications/Microsoft Edge.app", "chromium", "Microsoft Edge"),
-            ("/Applications/Safari.app", "safari", "Safari"),
-        )
-        for path, kind, name in cases:
-            self.assertEqual(classify_browser_path(path), (kind, name))
+class ChooseMacBrowserTests(unittest.TestCase):
+    def test_prefers_chrome_then_edge(self):
+        self.assertEqual(choose_mac_browser({"chrome", "edge"}), "chrome")
+        self.assertEqual(choose_mac_browser({"edge"}), "edge")
 
-    def test_other_default_browser_is_refused(self):
+    def test_refuses_safari_only(self):
         with self.assertRaises(ChromeError) as caught:
-            classify_browser_path("/Applications/Firefox.app")
-        self.assertIn("Firefox", str(caught.exception))
-        self.assertIn("Safari", str(caught.exception))
+            choose_mac_browser(set())
+        self.assertIn("Chrome", str(caught.exception))
+        self.assertIn("Edge", str(caught.exception))
+
+    def test_finds_apps_by_bundle_name(self):
+        root = Path("/Applications")
+        found = installed_mac_browsers([root])
+        if (root / "Google Chrome.app").exists():
+            self.assertIn("chrome", found)
+        self.assertNotIn("safari", found)
+
+
+class HiddenLaunchTests(unittest.TestCase):
+    def test_open_stays_in_the_background(self):
+        profile = "/Users/ada/Library/Application Support/Grokbot-RedNote/Browser/Chrome"
+        command = hidden_open_command("Google Chrome", profile, DEBUG_PORT)
+        self.assertEqual(command[:6], ["open", "-n", "-j", "-g", "-a", "Google Chrome"])
+        joined = " ".join(command)
+        self.assertIn("--no-startup-window", command)
+        self.assertIn("--remote-debugging-port=%d" % DEBUG_PORT, command)
+        self.assertIn("--user-data-dir=%s" % profile, command)
+        self.assertNotIn("--headless", joined)
+        self.assertNotIn("activate", joined)
+        self.assertNotIn("--window-position", joined)
+
+    def test_new_page_is_created_in_the_background(self):
+        params = background_target_params()
+        self.assertTrue(params["background"])
+        self.assertTrue(params["newWindow"])
+        self.assertEqual(params["url"], "about:blank")
+
+    def test_visibility_script_targets_one_pid(self):
+        hidden = process_visibility_script(4321, False)
+        shown = process_visibility_script(4321, True)
+        self.assertIn("4321", hidden)
+        self.assertIn("set visible of p to false", hidden)
+        self.assertNotIn("frontmost", hidden)
+        self.assertNotIn("activate", hidden)
+        self.assertNotIn("Google Chrome", hidden)
+        self.assertIn("set visible of p to true", shown)
+        self.assertIn("set frontmost of p to true", shown)
+        self.assertNotIn("activate", shown)
+
+
+class _Page:
+    def __init__(self, payload):
+        self.calls = []
+        self.payload = payload
+
+    def call(self, method, params=None, timeout=30):
+        params = params or {}
+        self.calls.append((method, params))
+        if method == "Runtime.evaluate":
+            expr = params.get("expression") or ""
+            if expr == "document.readyState":
+                return {"result": {"type": "string", "value": "complete"}}
+            if "window.scrollTo" in expr:
+                return {"result": {"type": "boolean", "value": True}}
+            return {"result": {"type": "string", "value": json.dumps(self.payload)}}
+        if method == "Browser.getWindowForTarget":
+            return {"windowId": 7}
+        return {}
+
+
+class _Connector:
+    def __init__(self, payload):
+        self.page = _Page(payload)
+        self.closed = False
+
+    def connect(self):
+        return self.page
+
+    def close(self):
+        self.closed = True
+
+
+class SessionTests(unittest.TestCase):
+    def test_search_hides_the_browser_and_skips_onscreen_bounds(self):
+        connector = _Connector({
+            "ok": True,
+            "notes": [{"title": "补光", "url": "https://www.rednote.com/explore/abc"}],
+        })
+        shown = []
+        session = ChromeSession(
+            connector=connector,
+            sleep=lambda _seconds: None,
+            hider=shown.append,
+        )
+        data = session.search("补光", sort="likes")
+        self.assertEqual(data["notes"][0]["title"], "补光")
+        self.assertTrue(shown)
+        self.assertFalse(shown[-1])
+        methods = [method for method, _params in connector.page.calls]
+        self.assertNotIn("Browser.setWindowBounds", methods)
+
+    def test_login_wall_is_the_only_time_the_window_is_shown(self):
+        connector = _Connector({"ok": True, "loginWall": True, "notes": []})
+        shown = []
+        session = ChromeSession(
+            connector=connector,
+            sleep=lambda _seconds: None,
+            hider=shown.append,
+        )
+        data = session.search("补光")
+        self.assertTrue(data["loginWall"])
+        self.assertTrue(shown[-1])
+        bounds = [
+            params.get("bounds") or {}
+            for method, params in connector.page.calls
+            if method == "Browser.setWindowBounds"
+        ]
+        self.assertEqual(bounds[0].get("windowState"), "normal")
+        self.assertGreaterEqual(bounds[0].get("left"), 0)
+
+    def test_close_window_closes_the_page(self):
+        connector = _Connector({"ok": True, "notes": []})
+        session = ChromeSession(connector=connector, sleep=lambda _seconds: None, hider=lambda _visible: None)
+        session.close_window()
+        self.assertTrue(connector.closed)

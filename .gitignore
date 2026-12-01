@@ -15,9 +15,12 @@ env/
 .env.*
 *.log
 
-# Live local state (real files live in ~/Library/Application Support/Grokbot-RedNote/)
+# Live local state.
+# macOS: ~/Library/Application Support/Grokbot-RedNote/
+# Windows: %LOCALAPPDATA%\Grokbot-RedNote\
 settings.json
 chrome_window.json
+browser_page.json
 cookies/
 *cookie*
 chrome-profile/

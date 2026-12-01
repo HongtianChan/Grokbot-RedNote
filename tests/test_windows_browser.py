@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Windows browser choice and DevTools session. Does not launch a browser."""
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from search_query import ChromeError  # noqa: E402
+from windows_browser import (  # noqa: E402
+    DEBUG_PORT,
+    browser_profile_dir,
+    choose_browser,
+    chrome_candidates,
+    decode_server_frames,
+    decide_launch,
+    edge_candidates,
+    encode_client_frame,
+    progid_kind,
+    value_from_evaluate,
+    WindowsChromeSession,
+)
+
+
+class BrowserChoiceTests(unittest.TestCase):
+    def test_progid_kinds(self):
+        self.assertEqual(progid_kind("ChromeHTML"), "chrome")
+        self.assertEqual(progid_kind("ChromeBHTML"), "chrome")
+        self.assertEqual(progid_kind("MSEdgeHTM"), "edge")
+        self.assertEqual(progid_kind("FirefoxURL-308046B0AF4A39CB"), "")
+
+    def test_prefers_the_default_when_it_is_installed(self):
+        self.assertEqual(choose_browser("MSEdgeHTM", {"chrome", "edge"}), "edge")
+        self.assertEqual(choose_browser("ChromeHTML", {"chrome", "edge"}), "chrome")
+
+    def test_falls_back_to_chrome_then_edge(self):
+        self.assertEqual(choose_browser("FirefoxURL", {"chrome", "edge"}), "chrome")
+        self.assertEqual(choose_browser("", {"edge"}), "edge")
+
+    def test_refuses_when_neither_browser_is_installed(self):
+        with self.assertRaises(ChromeError) as caught:
+            choose_browser("ChromeHTML", set())
+        self.assertIn("Chrome", str(caught.exception))
+        self.assertIn("Edge", str(caught.exception))
+
+    def test_candidate_paths_are_not_the_everyday_profile(self):
+        env = {
+            "LOCALAPPDATA": "C:\\Users\\ada\\AppData\\Local",
+            "PROGRAMFILES": "C:\\Program Files",
+            "PROGRAMFILES(X86)": "C:\\Program Files (x86)",
+        }
+        chrome = chrome_candidates(env)
+        edge = edge_candidates(env)
+        self.assertIn(
+            Path("C:/Program Files/Google/Chrome/Application/chrome.exe"),
+            chrome,
+        )
+        self.assertIn(
+            Path("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"),
+            edge,
+        )
+        joined = " ".join(str(path) for path in chrome + edge).casefold()
+        self.assertNotIn("user data", joined)
+
+    def test_profile_lives_under_the_windows_state_dir(self):
+        state = Path("C:/Users/ada/AppData/Local/Grokbot-RedNote")
+        profile = browser_profile_dir("chrome", state)
+        self.assertEqual(profile, state / "Browser" / "Chrome")
+        self.assertNotIn("google", str(profile).casefold())
+
+
+class LaunchDecisionTests(unittest.TestCase):
+    def test_attach_when_the_debug_port_is_open(self):
+        self.assertEqual(
+            decide_launch(True, ["chrome.exe --user-data-dir=C:\\profile"], "C:\\profile"),
+            "attach",
+        )
+
+    def test_busy_when_the_profile_is_open_without_the_port(self):
+        self.assertEqual(
+            decide_launch(False, ["chrome.exe --user-data-dir=C:\\Profile"], "c:\\profile"),
+            "busy",
+        )
+
+    def test_launch_when_nothing_owns_the_profile(self):
+        self.assertEqual(
+            decide_launch(False, ["chrome.exe --user-data-dir=C:\\Everyday"], "C:\\profile"),
+            "launch",
+        )
+
+
+class FrameTests(unittest.TestCase):
+    def test_client_frame_roundtrip(self):
+        text = "你好" * 40
+        frame = encode_client_frame(text, b"\x01\x02\x03\x04")
+        opcode, payload = decode_server_frames(unmask_client_frame(frame))
+        self.assertEqual(opcode, 0x1)
+        self.assertEqual(payload.decode("utf-8"), text)
+
+
+def unmask_client_frame(frame: bytes) -> bytes:
+    """Turn a masked client frame into the unmasked frame a server would send back."""
+    length = frame[1] & 0x7F
+    offset = 2
+    if length == 126:
+        offset = 4
+    elif length == 127:
+        offset = 10
+    mask = frame[offset:offset + 4]
+    payload = bytes(b ^ mask[i % 4] for i, b in enumerate(frame[offset + 4:]))
+    header = bytearray(frame[:offset])
+    header[1] = header[1] & 0x7F
+    return bytes(header) + payload
+
+
+class EvaluateTests(unittest.TestCase):
+    def test_reads_a_json_string(self):
+        raw = value_from_evaluate({
+            "result": {"type": "string", "value": "{\"ok\": true}"},
+        })
+        self.assertEqual(raw, "{\"ok\": true}")
+
+    def test_exception_is_an_error(self):
+        with self.assertRaises(ChromeError):
+            value_from_evaluate({
+                "exceptionDetails": {"text": "boom"},
+                "result": {"type": "object", "subtype": "error"},
+            })
+
+
+class _Page:
+    def __init__(self):
+        self.calls = []
+
+    def call(self, method, params=None, timeout=30):
+        params = params or {}
+        self.calls.append((method, params))
+        if method == "Runtime.evaluate":
+            expr = params.get("expression") or ""
+            if expr == "document.readyState":
+                return {"result": {"type": "string", "value": "complete"}}
+            if "window.scrollTo" in expr:
+                return {"result": {"type": "boolean", "value": True}}
+            if "最多点赞" in expr:
+                return {"result": {"type": "string", "value": json.dumps({
+                    "ok": True, "applied": True, "clicked": "最多点赞",
+                })}}
+            return {"result": {"type": "string", "value": json.dumps({
+                "ok": True,
+                "notes": [{"title": "补光", "url": "https://www.rednote.com/explore/abc"}],
+            })}}
+        return {}
+
+
+class _Connector:
+    def __init__(self):
+        self.page = _Page()
+        self.closed = False
+
+    def connect(self):
+        return self.page
+
+    def close(self):
+        self.closed = True
+
+
+class SessionTests(unittest.TestCase):
+    def test_likes_search_navigates_and_returns_notes(self):
+        connector = _Connector()
+        session = WindowsChromeSession(connector=connector, sleep=lambda _seconds: None)
+        data = session.search("补光", sort="likes")
+        navigations = [
+            params.get("url")
+            for method, params in connector.page.calls
+            if method == "Page.navigate"
+        ]
+        self.assertEqual(len(navigations), 1)
+        self.assertIn("keyword=%E8%A1%A5%E5%85%89", navigations[0])
+        self.assertIn("sort=popularity_descending", navigations[0])
+        self.assertEqual(data["notes"][0]["title"], "补光")
+        self.assertEqual(data["sort"], "likes")
+        self.assertTrue(data["sort_filter"]["applied"])
+
+    def test_hot_request_opens_the_discover_feed(self):
+        connector = _Connector()
+        session = WindowsChromeSession(connector=connector, sleep=lambda _seconds: None)
+        data = session.search("今日热点")
+        urls = [
+            params.get("url")
+            for method, params in connector.page.calls
+            if method == "Page.navigate"
+        ]
+        expressions = [
+            params.get("expression") or ""
+            for method, params in connector.page.calls
+            if method == "Runtime.evaluate"
+        ]
+        self.assertEqual(urls, ["https://www.rednote.com/explore"])
+        self.assertEqual(data["retrieval"], "browse")
+        self.assertFalse(any("最多点赞" in expr for expr in expressions))
+
+    def test_comprehensive_skips_the_likes_filter(self):
+        connector = _Connector()
+        session = WindowsChromeSession(connector=connector, sleep=lambda _seconds: None)
+        session.search("补光", sort="comprehensive")
+        urls = [
+            params.get("url")
+            for method, params in connector.page.calls
+            if method == "Page.navigate"
+        ]
+        expressions = [
+            params.get("expression") or ""
+            for method, params in connector.page.calls
+            if method == "Runtime.evaluate"
+        ]
+        self.assertNotIn("popularity_descending", urls[0])
+        self.assertFalse(any("最多点赞" in expr for expr in expressions))
+
+    def test_close_window_closes_the_page(self):
+        connector = _Connector()
+        session = WindowsChromeSession(connector=connector, sleep=lambda _seconds: None)
+        session.close_window()
+        self.assertTrue(connector.closed)
+
+
+class LaunchArgsTests(unittest.TestCase):
+    def test_spawn_uses_our_port_and_profile(self):
+        from windows_browser import launch_args
+
+        args = launch_args(
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            "C:\\Users\\ada\\AppData\\Local\\Grokbot-RedNote\\Browser\\Chrome",
+        )
+        self.assertEqual(args[0], "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe")
+        self.assertIn("--remote-debugging-port=%d" % DEBUG_PORT, args)
+        self.assertIn(
+            "--user-data-dir=C:\\Users\\ada\\AppData\\Local\\Grokbot-RedNote\\Browser\\Chrome",
+            args,
+        )
+        self.assertIn("--window-position=-2400,-2400", args)
+        self.assertNotIn("--headless", " ".join(args))
+        self.assertEqual(DEBUG_PORT, 18766)

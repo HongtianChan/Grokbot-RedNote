@@ -1,434 +1,366 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Drive the Mac's default browser via AppleScript.
+"""Drive a hidden Chrome or Edge on macOS through the DevTools protocol.
 
-Google Chrome and Microsoft Edge share one script. Safari uses its own.
-Read-only: open a dedicated window, run one search, extract the visible notes.
-Never reads cookie files, never touches the official Xiaohongshu app,
-never posts or likes.
+The everyday browser cannot host this search. AppleScript creates a real
+window, and macOS pulls off-screen bounds back onto the desktop, which also
+brings the user's other windows forward. This launches a separate profile
+with `open -j` (hidden) and creates the page in the background. The process
+stays hidden. It is shown only when Xiaohongshu asks for sign-in.
 """
 from __future__ import annotations
 
 import json
 import subprocess
-import tempfile
 import time
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import quote
 
-ROOT = Path(__file__).resolve().parent.parent
-JS_SEARCH = ROOT / "js" / "extract_search.js"
-JS_APPLY_SEARCH_SORT = ROOT / "js" / "apply_search_sort.js"
-STATE_DIR = Path.home() / "Library" / "Application Support" / "Grokbot-RedNote"
-WINDOW_STATE = STATE_DIR / "chrome_window.json"
-
-SEARCH_URL = (
-    "https://www.rednote.com/search_result?keyword={keyword}"
-    "&source=web_search_result_notes"
+from platform_host import current_state_dir
+from search_query import ChromeError
+from windows_browser import (
+    DEBUG_PORT,
+    CdpPage,
+    WsClient,
+    _debugger_is_chromium,
+    _http_json,
+    _port_is_open,
+    _window_id_from,
+    browser_profile_dir,
+    decide_launch,
+    run_page_search,
 )
-SEARCH_SORT_LIKES_PARAM = "popularity_descending"
-_LIKES_SORT_ALIASES = {
-    "likes",
-    "most_liked",
-    "most-liked",
-    "mostliked",
-    "popularity",
-    "popular",
-    "最多点赞",
-    "最热",
-}
-_COMPREHENSIVE_SORT_ALIASES = {"comprehensive", "综合", "general", "comp"}
-SEARCH_READY_TIMEOUT = 25
-SEARCH_SORT_SETTLE = 1.8
+
+STATE_DIR = current_state_dir()
+PAGE_STATE = STATE_DIR / "browser_page.json"
+_APP_NAMES = {"chrome": "Google Chrome", "edge": "Microsoft Edge"}
+_APP_FILES = {"Google Chrome.app": "chrome", "Microsoft Edge.app": "edge"}
 
 
-class ChromeError(RuntimeError):
-    pass
+def installed_mac_browsers(app_dirs: list) -> set:
+    found = set()
+    for directory in app_dirs:
+        root = Path(directory)
+        for filename, kind in _APP_FILES.items():
+            if (root / filename).exists():
+                found.add(kind)
+    return found
 
 
-def normalize_search_sort(value: Optional[str] = None) -> Optional[str]:
-    """Map request aliases to an internal sort key. Default is likes (最多点赞)."""
-    if value is None:
-        return "likes"
-    raw = str(value).strip()
-    if not raw:
-        return "likes"
-    lowered = raw.lower()
-    if raw in _COMPREHENSIVE_SORT_ALIASES or lowered in _COMPREHENSIVE_SORT_ALIASES:
-        return None
-    if raw in _LIKES_SORT_ALIASES or lowered in _LIKES_SORT_ALIASES:
-        return "likes"
-    return "likes"
-
-
-def prepare_search_request(keyword: str, sort: Optional[str] = None) -> tuple[str, Optional[str]]:
-    """Return (search text, sort key). Default sort is likes unless Comprehensive is explicit."""
-    return (keyword or "").strip(), normalize_search_sort(sort)
-
-
-def build_search_url(keyword: str, sort: Optional[str] = None) -> str:
-    url = SEARCH_URL.format(keyword=quote(keyword, safe=""))
-    if normalize_search_sort(sort) == "likes":
-        return url + "&sort=" + SEARCH_SORT_LIKES_PARAM
-    return url
-
-
-def parse_likes_count(value) -> Optional[int]:
-    """Turn a card label such as ``12``, ``1.2万``, or ``3k`` into an integer."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(round(value))
-    text = str(value or "").strip().replace(",", "").replace(" ", "")
-    for prefix in ("点赞", "赞"):
-        if text.startswith(prefix):
-            text = text[len(prefix):].strip()
-    if not text:
-        return None
-    mult = 1
-    suffix = text[-1]
-    if suffix in ("万", "w", "W"):
-        mult = 10000
-        text = text[:-1]
-    elif suffix in ("k", "K"):
-        mult = 1000
-        text = text[:-1]
-    text = text.rstrip("+")
-    try:
-        return int(round(float(text) * mult))
-    except ValueError:
-        return None
-
-
-def attach_likes_count(notes: list) -> list:
-    for note in notes:
-        if not isinstance(note, dict) or note.get("likes_count") is not None:
-            continue
-        parsed = parse_likes_count(note.get("likes"))
-        if parsed is not None:
-            note["likes_count"] = parsed
-    return notes
-
-
-def sort_notes_by_likes(notes: list) -> list:
-    """Stable descending like-count order; notes without a count go last."""
-    items = [item for item in notes if isinstance(item, dict)]
-    indexed = list(enumerate(items))
-    indexed.sort(
-        key=lambda pair: (
-            pair[1].get("likes_count") is None,
-            -(pair[1].get("likes_count") or 0),
-            pair[0],
-        )
-    )
-    return [item for _, item in indexed]
-
-
-def _script(*lines: str) -> str:
-    return "\n".join(lines)
-
-
-def classify_browser_path(app_path: str) -> tuple[str, str]:
-    """Map a browser .app path to (kind, AppleScript application name)."""
-    name = Path(app_path or "").name
-    stem = name[:-4] if name.lower().endswith(".app") else name
-    key = stem.casefold()
-    if key == "google chrome":
-        return "chromium", "Google Chrome"
-    if key == "microsoft edge":
-        return "chromium", "Microsoft Edge"
-    if key == "safari":
-        return "safari", "Safari"
-    shown = stem or "unknown"
+def choose_mac_browser(installed: set) -> str:
+    if "chrome" in installed:
+        return "chrome"
+    if "edge" in installed:
+        return "edge"
     raise ChromeError(
-        "The default browser is %s. Use Google Chrome, Safari, or Microsoft Edge."
-        % shown
+        "Install Google Chrome or Microsoft Edge. "
+        "Search uses its own hidden window; sign in once there. "
+        "Your everyday browser can stay open."
     )
 
 
-def default_browser_path() -> str:
-    """Path of the app macOS opens for https links."""
-    script = _script(
-        'use framework "AppKit"',
-        "set ws to current application's NSWorkspace's sharedWorkspace()",
-        'set targetURL to current application\'s NSURL\'s URLWithString:"https://www.rednote.com/"',
-        "set appURL to ws's URLForApplicationToOpenURL:targetURL",
-        'if appURL is missing value then error "No default browser"',
-        "return (appURL's |path|() as text)",
-    )
-    result = subprocess.run(
-        ["/usr/bin/osascript", "-e", script],
-        capture_output=True,
-        text=True,
-        timeout=20,
-    )
-    if result.returncode != 0:
-        err = (result.stderr or result.stdout or "osascript failed").strip()
-        raise ChromeError(err)
-    path = (result.stdout or "").strip()
-    if not path:
-        raise ChromeError("No default browser")
-    return path
+def hidden_open_command(app_name: str, profile: str, port: int) -> list:
+    """Launch a new browser instance without bringing it forward."""
+    return [
+        "open",
+        "-n",
+        "-j",
+        "-g",
+        "-a",
+        app_name,
+        "--args",
+        "--user-data-dir=%s" % profile,
+        "--remote-debugging-port=%d" % port,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--no-startup-window",
+        "--disable-backgrounding-occluded-windows",
+        "--disable-renderer-backgrounding",
+    ]
 
 
-class ChromeSession:
-    def __init__(self) -> None:
-        self.window_id: Optional[int] = None
-        self.kind = ""
-        self.app_name = ""
+def background_target_params() -> dict:
+    """A new window that Chrome must not bring on screen."""
+    return {
+        "url": "about:blank",
+        "background": True,
+        "newWindow": True,
+    }
 
-    def _resolve_browser(self) -> None:
-        if self.app_name:
-            return
-        self.kind, self.app_name = classify_browser_path(default_browser_path())
 
-    def _tell(self, *body: str) -> str:
-        return _script('tell application "%s"' % self.app_name, *body, "end tell")
+def process_visibility_script(pid: int, visible: bool) -> str:
+    """Show or hide one process. Never activates every Chrome on the machine."""
+    front = "            set frontmost of p to true\n" if visible else ""
+    flag = "true" if visible else "false"
+    return (
+        'tell application "System Events"\n'
+        "    repeat with p in every process\n"
+        "        if (unix id of p) is %d then\n"
+        "            set visible of p to %s\n"
+        "%s"
+        "        end if\n"
+        "    end repeat\n"
+        "end tell"
+    ) % (int(pid), flag, front)
 
-    def _osascript(self, script: str, timeout: int = 60) -> str:
+
+def mac_command_lines() -> list:
+    try:
         result = subprocess.run(
-            ["/usr/bin/osascript", "-e", script],
+            ["ps", "-ax", "-o", "command="],
             capture_output=True,
             text=True,
-            timeout=timeout,
+            timeout=5,
         )
-        if result.returncode != 0:
-            err = (result.stderr or result.stdout or "osascript failed").strip()
-            raise ChromeError(err)
-        return (result.stdout or "").strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
-    def _window_exists(self, window_id: int) -> bool:
-        exists = self._osascript(self._tell("    exists window id %d" % window_id))
-        return exists.lower() == "true"
 
-    def _load_saved_window(self) -> tuple[Optional[int], str]:
-        try:
-            data = json.loads(WINDOW_STATE.read_text())
-            browser = str(data.get("browser") or "Google Chrome")
-            return int(data["window_id"]), browser
-        except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
-            return None, ""
+def browser_pid(profile: str) -> int:
+    if not profile:
+        return 0
+    try:
+        result = subprocess.run(
+            ["ps", "-ax", "-o", "pid=,command="],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+    for line in result.stdout.splitlines():
+        if profile not in line or "--type=" in line:
+            continue
+        pid_text = line.strip().split(None, 1)[0]
+        if pid_text.isdigit():
+            return int(pid_text)
+    return 0
 
-    def _save_window_id(self, window_id: Optional[int]) -> None:
-        try:
-            STATE_DIR.mkdir(parents=True, exist_ok=True)
-            if window_id is None:
-                if WINDOW_STATE.exists():
-                    WINDOW_STATE.unlink()
+
+def show_browser_window(page: Any) -> None:
+    """Put the hidden browser on screen. Used only for a Xiaohongshu sign-in."""
+    try:
+        window_id = _window_id_from(page.call("Browser.getWindowForTarget"))
+    except ChromeError:
+        return
+    if window_id is None:
+        return
+    try:
+        page.call("Browser.setWindowBounds", {
+            "windowId": window_id,
+            "bounds": {
+                "left": 80,
+                "top": 80,
+                "width": 1100,
+                "height": 800,
+                "windowState": "normal",
+            },
+        })
+    except ChromeError:
+        pass
+
+
+class MacConnector:
+    """Launch or attach to the hidden macOS Chrome/Edge profile."""
+
+    def __init__(self) -> None:
+        self.target_id = ""
+        self.pid = 0
+        self.profile = ""
+        self._ws: Optional[WsClient] = None
+
+    def connect(self) -> CdpPage:
+        self._ensure_browser()
+        info = self._reuse_or_open_page()
+        ws_url = str(info.get("webSocketDebuggerUrl") or "")
+        if not ws_url.startswith("ws://"):
+            raise ChromeError("Browser did not provide a page debugger URL")
+        self.target_id = str(info.get("id") or "")
+        self._save_target(self.target_id)
+        self._ws = WsClient(ws_url)
+        self.set_visible(False)
+        return CdpPage(self._ws)
+
+    def close(self) -> None:
+        target_id = self.target_id or self._load_target()
+        if target_id:
+            try:
+                _http_json(
+                    "GET",
+                    "http://127.0.0.1:%d/json/close/%s" % (DEBUG_PORT, target_id),
+                    timeout=2,
+                )
+            except (OSError, ValueError):
+                pass
+        if self._ws is not None:
+            self._ws.close()
+            self._ws = None
+        self.target_id = ""
+        self._save_target("")
+
+    def set_visible(self, visible: bool) -> None:
+        pid = self.pid or browser_pid(self.profile)
+        if pid <= 0:
+            if visible:
                 return
-            WINDOW_STATE.write_text(
-                json.dumps({"window_id": window_id, "browser": self.app_name}) + "\n",
+            raise ChromeError("The search browser is not running")
+        self.pid = pid
+        self._osascript(process_visibility_script(pid, visible))
+
+    def _ensure_browser(self) -> None:
+        kind = choose_mac_browser(installed_mac_browsers([
+            Path("/Applications"),
+            Path.home() / "Applications",
+        ]))
+        app_name = _APP_NAMES[kind]
+        profile = browser_profile_dir(kind, current_state_dir())
+        self.profile = str(profile)
+        decision = decide_launch(_port_is_open(), mac_command_lines(), self.profile)
+        if decision == "busy":
+            raise ChromeError(
+                "The Grokbot-RedNote browser is already open without a debugging port. "
+                "Quit that hidden browser and search again. Your everyday browser can stay open."
+            )
+        if decision == "launch":
+            profile.mkdir(parents=True, exist_ok=True)
+            try:
+                subprocess.run(
+                    hidden_open_command(app_name, self.profile, DEBUG_PORT),
+                    check=True,
+                    timeout=20,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                raise ChromeError("Could not start a hidden browser") from exc
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                if _port_is_open():
+                    break
+                time.sleep(0.25)
+            else:
+                raise ChromeError(
+                    "Chrome or Edge did not open a debugging port. "
+                    "Quit every Grokbot-RedNote browser and search again."
+                )
+        self.pid = browser_pid(self.profile)
+
+    def _reuse_or_open_page(self) -> dict:
+        base = "http://127.0.0.1:%d" % DEBUG_PORT
+        saved = self._load_target()
+        try:
+            pages = _http_json("GET", base + "/json/list", timeout=3)
+        except (OSError, ValueError):
+            pages = []
+        if isinstance(pages, list):
+            for page in pages:
+                if not isinstance(page, dict):
+                    continue
+                if page.get("type") != "page":
+                    continue
+                if saved and page.get("id") == saved and page.get("webSocketDebuggerUrl"):
+                    return page
+        return self._open_background_page(base)
+
+    def _open_background_page(self, base: str) -> dict:
+        try:
+            version = _http_json("GET", base + "/json/version", timeout=3)
+        except (OSError, ValueError) as exc:
+            raise ChromeError("The browser did not open a page") from exc
+        if not isinstance(version, dict) or not _debugger_is_chromium(version):
+            raise ChromeError("The browser did not open a page")
+        browser_ws = str(version.get("webSocketDebuggerUrl") or "")
+        if not browser_ws.startswith("ws://"):
+            raise ChromeError("The browser did not open a page")
+        browser = CdpPage(WsClient(browser_ws))
+        try:
+            created = browser.call("Target.createTarget", background_target_params())
+        finally:
+            browser.ws.close()
+        target_id = str(created.get("targetId") or "")
+        if not target_id:
+            raise ChromeError("The browser did not open a page")
+        try:
+            pages = _http_json("GET", base + "/json/list", timeout=3)
+        except (OSError, ValueError) as exc:
+            raise ChromeError("The browser did not open a page") from exc
+        if isinstance(pages, list):
+            for page in pages:
+                if isinstance(page, dict) and page.get("id") == target_id and page.get("webSocketDebuggerUrl"):
+                    return page
+        raise ChromeError("The browser did not open a page")
+
+    def _state_path(self) -> Path:
+        return PAGE_STATE
+
+    def _load_target(self) -> str:
+        try:
+            data = json.loads(self._state_path().read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            return ""
+        if not isinstance(data, dict):
+            return ""
+        return str(data.get("target_id") or "")
+
+    def _save_target(self, target_id: str) -> None:
+        path = self._state_path()
+        try:
+            if not target_id:
+                if path.exists():
+                    path.unlink()
+                return
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps({"target_id": target_id}) + "\n",
                 encoding="utf-8",
             )
         except OSError:
             pass
 
-    def _launch_browser(self) -> None:
-        # Use the already-installed default browser and its normal profile.
-        # Never launch a separate copy with --user-data-dir.
-        self._osascript(self._tell("    if it is not running then launch"))
-
-    def _open_blank_window(self) -> str:
-        if self.kind == "safari":
-            return self._osascript(
-                self._tell(
-                    '    make new document with properties {URL:"about:blank"}',
-                    "    return id of front window",
-                )
-            )
-        return self._osascript(
-            self._tell(
-                "    set w to make new window",
-                '    set URL of active tab of w to "about:blank"',
-                "    return id of w",
-            )
-        )
-
-    def ensure_window(self) -> int:
-        self._resolve_browser()
-        self._launch_browser()
-        candidates = []
-        if self.window_id is not None:
-            candidates.append(self.window_id)
-        saved, saved_browser = self._load_saved_window()
-        if (
-            saved is not None
-            and saved_browser == self.app_name
-            and saved not in candidates
-        ):
-            candidates.append(saved)
-        for window_id in candidates:
-            if self._window_exists(window_id):
-                self.window_id = window_id
-                self._save_window_id(window_id)
-                return window_id
-        raw = self._open_blank_window()
+    def _osascript(self, script: str) -> None:
         try:
-            self.window_id = int(raw)
-        except ValueError as exc:
-            raise ChromeError(
-                "Could not create a %s window: %s" % (self.app_name, raw)
-            ) from exc
-        self._save_window_id(self.window_id)
-        return self.window_id
+            result = subprocess.run(
+                ["/usr/bin/osascript", "-e", script],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ChromeError("Could not hide the search browser") from exc
+        if result.returncode != 0:
+            err = (result.stderr or result.stdout or "osascript failed").strip()
+            raise ChromeError(err)
+
+
+class ChromeSession:
+    def __init__(self, connector: Any = None, sleep: Any = None, hider: Any = None) -> None:
+        self.connector = connector if connector is not None else MacConnector()
+        self._sleep = sleep or time.sleep
+        if hider is not None:
+            self._hider = hider
+        else:
+            self._hider = self.connector.set_visible
 
     def close_window(self) -> None:
-        if self.window_id is None:
-            return
         try:
-            self._resolve_browser()
-            self._osascript(
-                self._tell(
-                    "    if (exists window id %d) then close window id %d"
-                    % (self.window_id, self.window_id)
-                )
-            )
-        except ChromeError:
+            self.connector.close()
+        except Exception:
             pass
-        self.window_id = None
-        self._save_window_id(None)
-
-    def _tab_ref(self) -> str:
-        if self.kind == "safari":
-            return "current tab of window id %d" % self.window_id
-        return "active tab of window id %d" % self.window_id
-
-    def current_url(self) -> str:
-        self.ensure_window()
-        return self._osascript(self._tell("    get URL of %s" % self._tab_ref()))
-
-    def current_title(self) -> str:
-        self.ensure_window()
-        prop = "name" if self.kind == "safari" else "title"
-        return self._osascript(
-            self._tell("    get %s of %s" % (prop, self._tab_ref()))
-        )
-
-    def is_loading(self) -> bool:
-        self.ensure_window()
-        if self.kind == "safari":
-            raw = self._osascript(
-                self._tell(
-                    '    do JavaScript "document.readyState" in %s' % self._tab_ref()
-                )
-            )
-            return raw.lower() != "complete"
-        raw = self._osascript(self._tell("    get loading of %s" % self._tab_ref()))
-        return raw.lower() == "true"
-
-    def navigate(self, url: str) -> None:
-        self.ensure_window()
-        escaped = url.replace("\\", "\\\\").replace('"', '\\"')
-        self._osascript(
-            self._tell(
-                '    set URL of %s to "%s"' % (self._tab_ref(), escaped)
-            )
-        )
-
-    def wait_ready(self, timeout: float, extra_settle: float = 1.6) -> None:
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            try:
-                loading = self.is_loading()
-            except ChromeError:
-                time.sleep(0.35)
-                continue
-            if not loading:
-                time.sleep(extra_settle)
-                if not self.is_loading():
-                    return
-            time.sleep(0.35)
-        time.sleep(extra_settle)
-
-    def execute_js_file(self, js_path: Path) -> Any:
-        self.ensure_window()
-        if not js_path.is_file():
-            raise ChromeError("Missing extractor: %s" % js_path)
-        with tempfile.NamedTemporaryFile(
-            "w", suffix=".js", delete=False, encoding="utf-8"
-        ) as handle:
-            handle.write(js_path.read_text(encoding="utf-8"))
-            tmp = handle.name
-        try:
-            if self.kind == "safari":
-                run_js = (
-                    "    set theResult to do JavaScript js in current tab of window id %d"
-                    % self.window_id
-                )
-            else:
-                run_js = (
-                    "    set theResult to execute active tab of window id %d javascript js"
-                    % self.window_id
-                )
-            raw = self._osascript(
-                _script(
-                    'set js to do shell script "/bin/cat " & quoted form of "%s"'
-                    % tmp.replace("\\", "\\\\").replace('"', '\\"'),
-                    'tell application "%s"' % self.app_name,
-                    '    if not (exists window id %d) then error "The reader window was closed"'
-                    % self.window_id,
-                    run_js,
-                    '    if theResult is missing value then return ""',
-                    "    return theResult as text",
-                    "end tell",
-                ),
-                timeout=45,
-            )
-        finally:
-            Path(tmp).unlink(missing_ok=True)
-        if not raw:
-            raise ChromeError("The browser returned no data from the page script")
-        try:
-            return json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise ChromeError("Page script did not return JSON: %s" % raw[:400]) from exc
 
     def search(self, keyword: str, sort: Optional[str] = None) -> dict:
-        keyword = (keyword or "").strip()
-        if not keyword:
-            raise ChromeError("Type a keyword first")
-        sort = normalize_search_sort(sort)
-        url = build_search_url(keyword, sort)
-        self.navigate(url)
-        self.wait_ready(SEARCH_READY_TIMEOUT, extra_settle=2.0)
-        sort_filter = None
-        if sort == "likes":
-            sort_filter = self._apply_search_sort()
-            time.sleep(SEARCH_SORT_SETTLE)
-        try:
-            if self.kind == "safari":
-                scroll = (
-                    '    do JavaScript "window.scrollTo(0, 900); true;" in current tab of window id %d'
-                    % self.window_id
-                )
-            else:
-                scroll = (
-                    '    execute active tab of window id %d javascript "window.scrollTo(0, 900); true;"'
-                    % self.window_id
-                )
-            self._osascript(self._tell(scroll))
-            time.sleep(1.4)
-        except ChromeError:
-            pass
-        data = self.execute_js_file(JS_SEARCH)
-        if not isinstance(data, dict):
-            raise ChromeError("Unexpected search result")
-        data["keyword"] = keyword
-        if sort:
-            data["sort"] = sort
-            if sort_filter is not None:
-                data["sort_filter"] = sort_filter
-        return data
+        page = self.connector.connect()
+        return run_page_search(
+            page,
+            keyword,
+            sort,
+            self._sleep,
+            self._place,
+        )
 
-    def _apply_search_sort(self) -> dict:
-        """Select Xiaohongshu's on-page 最多点赞 filter. Never raises."""
-        try:
-            result = self.execute_js_file(JS_APPLY_SEARCH_SORT)
-        except Exception as exc:
-            return {"ok": False, "applied": False, "error": str(exc)}
-        if isinstance(result, dict):
-            return result
-        return {"ok": False, "applied": False, "error": "Unexpected filter script result"}
+    def _place(self, page: Any, *, visible: bool) -> None:
+        if visible:
+            show_browser_window(page)
+            self._hider(True)
+            return
+        self._hider(False)

@@ -13,11 +13,14 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from chrome_session import (  # noqa: E402
+from search_query import (  # noqa: E402
+    BROWSE_URL,
     SEARCH_SORT_LIKES_PARAM,
     SEARCH_URL,
     build_search_url,
+    is_browse_request,
     normalize_search_sort,
+    plan_retrieval,
     prepare_search_request,
     attach_likes_count,
     parse_likes_count,
@@ -59,6 +62,25 @@ class BuildSearchUrlTests(unittest.TestCase):
         self.assertEqual(query["source"], ["web_search_result_notes"])
         self.assertEqual(query["sort"], [SEARCH_SORT_LIKES_PARAM])
         self.assertTrue(url.startswith("https://www.rednote.com/search_result?"))
+
+
+class RetrievalPlanTests(unittest.TestCase):
+    def test_hot_requests_open_the_discover_feed(self):
+        for text in ("", "今日热点", "帮我看看今日热点", "热搜", "推荐", "what's hot"):
+            plan = plan_retrieval(text)
+            self.assertEqual(plan["mode"], "browse", msg=repr(text))
+            self.assertEqual(plan["url"], BROWSE_URL)
+            self.assertNotIn("keyword=", plan["url"])
+            self.assertTrue(is_browse_request(text), msg=repr(text))
+
+    def test_a_subject_still_uses_the_search_box(self):
+        plan = plan_retrieval("补光")
+        self.assertEqual(plan["mode"], "search")
+        self.assertIn("keyword=%E8%A1%A5%E5%85%89", plan["url"])
+        self.assertIn("sort=popularity_descending", plan["url"])
+        self.assertFalse(is_browse_request("帮我搜索补光"))
+        self.assertEqual(plan_retrieval("帮我搜索补光")["mode"], "search")
+        self.assertIn("keyword=", plan_retrieval("帮我搜索补光")["url"])
 
 
 class PrepareSearchRequestTests(unittest.TestCase):

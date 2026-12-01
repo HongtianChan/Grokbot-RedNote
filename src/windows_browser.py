@@ -1,0 +1,653 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Drive Chrome or Edge on Windows through the DevTools protocol.
+
+Chrome refuses a debugging port on the everyday profile, so this uses a
+separate profile under LocalAppData\\Grokbot-RedNote. The window stays
+off-screen. It is moved on-screen only when Xiaohongshu asks for sign-in.
+The DevTools client is shared. macOS launches its own hidden Chrome in
+chrome_session.py and does not use this Windows profile.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import socket
+import struct
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+from typing import Any, Optional
+from urllib.parse import urlparse
+
+from search_query import (
+    ChromeError,
+    JS_APPLY_SEARCH_SORT,
+    JS_SEARCH,
+    SEARCH_READY_TIMEOUT,
+    SEARCH_SORT_SETTLE,
+    plan_retrieval,
+)
+from platform_host import current_state_dir, read_https_progid
+
+DEBUG_PORT = 18766
+_WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+_PAGE_STATE = "browser_page.json"
+
+
+def progid_kind(progid: str) -> str:
+    key = (progid or "").strip().casefold()
+    if key.startswith("chrome"):
+        return "chrome"
+    if key.startswith("msedge"):
+        return "edge"
+    return ""
+
+
+def choose_browser(progid: str, available: set) -> str:
+    installed = set(available)
+    preferred = progid_kind(progid)
+    if preferred in installed:
+        return preferred
+    if "chrome" in installed:
+        return "chrome"
+    if "edge" in installed:
+        return "edge"
+    raise ChromeError(
+        "Install Google Chrome or Microsoft Edge. "
+        "The Windows service opens its own window for Xiaohongshu; sign in once there."
+    )
+
+
+def chrome_candidates(environ: dict) -> list[Path]:
+    roots = [
+        environ.get("LOCALAPPDATA") or "",
+        environ.get("PROGRAMFILES") or "",
+        environ.get("PROGRAMFILES(X86)") or "",
+    ]
+    return [
+        Path(str(root).replace("\\", "/")) / "Google" / "Chrome" / "Application" / "chrome.exe"
+        for root in roots
+        if root
+    ]
+
+
+def edge_candidates(environ: dict) -> list[Path]:
+    roots = [
+        environ.get("PROGRAMFILES(X86)") or "",
+        environ.get("PROGRAMFILES") or "",
+    ]
+    return [
+        Path(str(root).replace("\\", "/")) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+        for root in roots
+        if root
+    ]
+
+
+def browser_profile_dir(kind: str, state: Path) -> Path:
+    folder = {"chrome": "Chrome", "edge": "Edge"}.get(kind)
+    if not folder:
+        raise ChromeError("Unsupported browser")
+    return Path(state) / "Browser" / folder
+
+
+def decide_launch(port_open: bool, command_lines: list, profile: str) -> str:
+    """Return 'attach', 'busy', or 'launch'."""
+    if port_open:
+        return "attach"
+    raw = profile or ""
+    needles = {
+        raw.casefold(),
+        raw.replace("\\", "/").casefold(),
+        raw.replace("/", "\\").casefold(),
+    }
+    needles.discard("")
+    if needles:
+        for line in command_lines:
+            folded = (line or "").casefold()
+            if "remote-debugging-port" in folded:
+                continue
+            if any(needle in folded for needle in needles):
+                return "busy"
+    return "launch"
+
+
+def launch_args(exe: str, profile: str) -> list[str]:
+    return [
+        exe,
+        "--remote-debugging-port=%d" % DEBUG_PORT,
+        "--user-data-dir=%s" % profile,
+        "--window-position=-2400,-2400",
+        "--window-size=1200,800",
+        "--disable-backgrounding-occluded-windows",
+        "--disable-renderer-backgrounding",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "about:blank",
+    ]
+
+
+def _window_id_from(result: dict) -> Optional[int]:
+    value = result.get("windowId")
+    if isinstance(value, int):
+        return value
+    return None
+
+
+def place_browser_window(page: Any, *, visible: bool) -> None:
+    """Move the automation window off-screen, or onto the screen for sign-in."""
+    try:
+        window_id = _window_id_from(page.call("Browser.getWindowForTarget"))
+    except ChromeError:
+        return
+    if window_id is None:
+        return
+    if visible:
+        bounds = {
+            "left": 80,
+            "top": 80,
+            "width": 1100,
+            "height": 800,
+            "windowState": "normal",
+        }
+    else:
+        bounds = {
+            "left": -2400,
+            "top": -2400,
+            "width": 1200,
+            "height": 800,
+            "windowState": "normal",
+        }
+    try:
+        page.call("Browser.setWindowBounds", {"windowId": window_id, "bounds": bounds})
+    except ChromeError:
+        pass
+
+
+def encode_client_frame(text: str, mask: bytes) -> bytes:
+    if len(mask) != 4:
+        raise ChromeError("websocket mask must be 4 bytes")
+    payload = text.encode("utf-8")
+    masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
+    header = bytearray([0x81])
+    length = len(payload)
+    if length < 126:
+        header.append(0x80 | length)
+    elif length < 65536:
+        header.append(0x80 | 126)
+        header.extend(struct.pack("!H", length))
+    else:
+        header.append(0x80 | 127)
+        header.extend(struct.pack("!Q", length))
+    return bytes(header) + mask + masked
+
+
+def decode_server_frames(data: bytes) -> tuple[int, bytes]:
+    if len(data) < 2:
+        raise ChromeError("short websocket frame")
+    opcode = data[0] & 0x0F
+    marked = data[1] & 0x7F
+    offset = 2
+    if marked == 126:
+        if len(data) < 4:
+            raise ChromeError("short websocket frame")
+        length = struct.unpack("!H", data[2:4])[0]
+        offset = 4
+    elif marked == 127:
+        if len(data) < 10:
+            raise ChromeError("short websocket frame")
+        length = struct.unpack("!Q", data[2:10])[0]
+        offset = 10
+    else:
+        length = marked
+    if data[1] & 0x80:
+        mask = data[offset:offset + 4]
+        offset += 4
+        payload = bytes(byte ^ mask[index % 4] for index, byte in enumerate(data[offset:offset + length]))
+    else:
+        payload = data[offset:offset + length]
+    return opcode, payload
+
+
+def value_from_evaluate(result: dict) -> str:
+    if result.get("exceptionDetails"):
+        details = result.get("exceptionDetails")
+        text = ""
+        if isinstance(details, dict):
+            text = str(details.get("text") or details.get("exception") or "")
+        raise ChromeError(text or "Page script failed")
+    remote = result.get("result") or {}
+    if not isinstance(remote, dict):
+        remote = {}
+    if remote.get("subtype") == "error":
+        raise ChromeError(str(remote.get("description") or "Page script failed"))
+    value = remote.get("value")
+    if not isinstance(value, str) or not value.strip():
+        raise ChromeError("The browser returned no data from the page script")
+    return value
+
+
+def _http_json(method: str, url: str, timeout: float = 5) -> Any:
+    data = b"" if method in ("PUT", "POST") else None
+    request = urllib.request.Request(url, data=data, method=method)
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        body = response.read().decode("utf-8", "replace")
+    if not body.strip():
+        return {}
+    return json.loads(body)
+
+
+def _debugger_is_chromium(info: dict) -> bool:
+    browser = str(info.get("Browser") or "")
+    return browser.startswith("Chrome/") or browser.startswith("Edg/") or "Edge" in browser
+
+
+class WsClient:
+    def __init__(self, url: str, timeout: float = 30) -> None:
+        parsed = urlparse(url)
+        if parsed.scheme != "ws" or not parsed.hostname:
+            raise ChromeError("Browser did not provide a page debugger URL")
+        port = parsed.port or 80
+        path = parsed.path or "/"
+        if parsed.query:
+            path = path + "?" + parsed.query
+        sock = socket.create_connection((parsed.hostname, port), timeout=timeout)
+        sock.settimeout(timeout)
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        request = (
+            "GET %s HTTP/1.1\r\n"
+            "Host: %s:%d\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            "Sec-WebSocket-Key: %s\r\n"
+            "Sec-WebSocket-Version: 13\r\n"
+            "\r\n"
+        ) % (path, parsed.hostname, port, key)
+        sock.sendall(request.encode("ascii"))
+        raw = b""
+        while b"\r\n\r\n" not in raw:
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise ChromeError("Debugger closed the connection")
+            raw += chunk
+            if len(raw) > 65536:
+                raise ChromeError("Debugger handshake was too large")
+        header, leftover = raw.split(b"\r\n\r\n", 1)
+        text = header.decode("iso-8859-1", "replace")
+        status_line = text.split("\r\n", 1)[0]
+        if " 101 " not in status_line:
+            raise ChromeError("Debugger refused the connection")
+        accept = base64.b64encode(
+            hashlib.sha1((key + _WS_GUID).encode("ascii")).digest()
+        ).decode("ascii")
+        if accept not in text:
+            raise ChromeError("Debugger handshake did not match")
+        self.sock = sock
+        self._buf = leftover
+
+    def send_text(self, text: str) -> None:
+        self.sock.sendall(encode_client_frame(text, os.urandom(4)))
+
+    def recv_text(self) -> str:
+        while True:
+            opcode, payload = self._read_frame()
+            if opcode == 0x1:
+                return payload.decode("utf-8")
+            if opcode == 0x8:
+                raise ChromeError("Debugger closed the page")
+            if opcode == 0x9:
+                self.sock.sendall(_pong_frame(payload))
+                continue
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+    def _read_exact(self, size: int) -> bytes:
+        while len(self._buf) < size:
+            chunk = self.sock.recv(max(4096, size - len(self._buf)))
+            if not chunk:
+                raise ChromeError("Debugger closed the connection")
+            self._buf += chunk
+        out, self._buf = self._buf[:size], self._buf[size:]
+        return out
+
+    def _read_frame(self) -> tuple[int, bytes]:
+        header = self._read_exact(2)
+        opcode = header[0] & 0x0F
+        if header[1] & 0x80:
+            raise ChromeError("Debugger sent a masked frame")
+        length = header[1] & 0x7F
+        if length == 126:
+            length = struct.unpack("!H", self._read_exact(2))[0]
+        elif length == 127:
+            length = struct.unpack("!Q", self._read_exact(8))[0]
+        payload = self._read_exact(length) if length else b""
+        return opcode, payload
+
+
+def _pong_frame(payload: bytes) -> bytes:
+    header = bytearray([0x8A])
+    length = len(payload)
+    if length < 126:
+        header.append(length)
+    else:
+        header.append(126)
+        header.extend(struct.pack("!H", length))
+    return bytes(header) + payload
+
+
+class CdpPage:
+    def __init__(self, ws: WsClient) -> None:
+        self.ws = ws
+        self._next = 0
+
+    def call(self, method: str, params: Optional[dict] = None, timeout: int = 30) -> dict:
+        self._next += 1
+        message_id = self._next
+        self.ws.sock.settimeout(timeout)
+        self.ws.send_text(json.dumps({
+            "id": message_id,
+            "method": method,
+            "params": params or {},
+        }))
+        while True:
+            message = json.loads(self.ws.recv_text())
+            if message.get("id") != message_id:
+                continue
+            if "error" in message:
+                err = message["error"]
+                text = err.get("message") if isinstance(err, dict) else str(err)
+                raise ChromeError(text or "Browser command failed")
+            result = message.get("result") or {}
+            return result if isinstance(result, dict) else {}
+
+
+class LiveConnector:
+    """Launch or attach to the dedicated Chrome/Edge window."""
+
+    def __init__(self) -> None:
+        self.target_id = ""
+        self._ws: Optional[WsClient] = None
+
+    def connect(self) -> CdpPage:
+        self._ensure_browser()
+        info = self._reuse_or_open_page()
+        ws_url = str(info.get("webSocketDebuggerUrl") or "")
+        if not ws_url.startswith("ws://"):
+            raise ChromeError("Browser did not provide a page debugger URL")
+        self.target_id = str(info.get("id") or "")
+        self._save_target(self.target_id)
+        self._ws = WsClient(ws_url)
+        return CdpPage(self._ws)
+
+    def close(self) -> None:
+        target_id = self.target_id or self._load_target()
+        if target_id:
+            try:
+                _http_json(
+                    "GET",
+                    "http://127.0.0.1:%d/json/close/%s" % (DEBUG_PORT, target_id),
+                    timeout=2,
+                )
+            except (OSError, ValueError):
+                pass
+        if self._ws is not None:
+            self._ws.close()
+            self._ws = None
+        self.target_id = ""
+        self._save_target("")
+
+    def _ensure_browser(self) -> None:
+        kind, exe = _resolve_browser()
+        profile = browser_profile_dir(kind, current_state_dir())
+        decision = decide_launch(
+            _port_is_open(),
+            _profile_command_lines(),
+            str(profile),
+        )
+        if decision == "busy":
+            raise ChromeError(
+                "The Grokbot-RedNote browser window is already open without a debugging port. "
+                "Close that window, then search again. Your everyday Chrome or Edge window can stay open."
+            )
+        if decision == "attach":
+            return
+        profile.mkdir(parents=True, exist_ok=True)
+        kwargs = {
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+            "stdin": subprocess.DEVNULL,
+        }
+        if sys.platform == "win32":
+            kwargs["creationflags"] = (
+                subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+            )
+        else:
+            kwargs["start_new_session"] = True
+        subprocess.Popen(launch_args(str(exe), str(profile)), **kwargs)
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            if _port_is_open():
+                return
+            time.sleep(0.25)
+        raise ChromeError(
+            "Chrome or Edge did not open a debugging port. "
+            "Close every Grokbot-RedNote browser window and search again."
+        )
+
+    def _reuse_or_open_page(self) -> dict:
+        base = "http://127.0.0.1:%d" % DEBUG_PORT
+        saved = self._load_target()
+        try:
+            pages = _http_json("GET", base + "/json/list", timeout=3)
+        except (OSError, ValueError):
+            pages = []
+        if isinstance(pages, list):
+            for page in pages:
+                if not isinstance(page, dict):
+                    continue
+                if page.get("type") != "page":
+                    continue
+                if saved and page.get("id") == saved and page.get("webSocketDebuggerUrl"):
+                    return page
+        try:
+            created = _http_json("PUT", base + "/json/new?about:blank", timeout=5)
+        except (OSError, ValueError) as exc:
+            raise ChromeError("The browser did not open a page") from exc
+        if isinstance(created, list):
+            created = created[0] if created else {}
+        if not isinstance(created, dict) or not created.get("webSocketDebuggerUrl"):
+            raise ChromeError("The browser did not open a page")
+        return created
+
+    def _state_path(self) -> Path:
+        return current_state_dir() / _PAGE_STATE
+
+    def _load_target(self) -> str:
+        try:
+            data = json.loads(self._state_path().read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            return ""
+        if not isinstance(data, dict):
+            return ""
+        return str(data.get("target_id") or "")
+
+    def _save_target(self, target_id: str) -> None:
+        path = self._state_path()
+        try:
+            if not target_id:
+                if path.exists():
+                    path.unlink()
+                return
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps({"target_id": target_id}) + "\n",
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
+
+def _resolve_browser() -> tuple[str, Path]:
+    environ = dict(os.environ)
+    found: dict[str, Path] = {}
+    groups = (
+        ("chrome", chrome_candidates(environ)),
+        ("edge", edge_candidates(environ)),
+    )
+    for kind, candidates in groups:
+        for path in candidates:
+            if path.is_file():
+                found[kind] = path
+                break
+    kind = choose_browser(read_https_progid(), set(found))
+    return kind, found[kind]
+
+
+def _port_is_open() -> bool:
+    try:
+        info = _http_json("GET", "http://127.0.0.1:%d/json/version" % DEBUG_PORT, timeout=0.6)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(info, dict) or not _debugger_is_chromium(info):
+        raise ChromeError(
+            "Port %d is already in use by something other than Chrome or Edge." % DEBUG_PORT
+        )
+    return True
+
+
+def _profile_command_lines() -> list[str]:
+    if sys.platform != "win32":
+        return []
+    script = (
+        "Get-CimInstance Win32_Process | "
+        "Where-Object { $_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe' } | "
+        "Select-Object -ExpandProperty CommandLine"
+    )
+    try:
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True,
+            text=True,
+            timeout=8,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if result.returncode != 0:
+        return []
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def wait_until_ready(page: Any, timeout: float, extra_settle: float, sleep: Any) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            loading = page_is_loading(page)
+        except ChromeError:
+            sleep(0.35)
+            continue
+        if not loading:
+            sleep(extra_settle)
+            try:
+                if not page_is_loading(page):
+                    return
+            except ChromeError:
+                pass
+        sleep(0.35)
+    sleep(extra_settle)
+
+
+def page_is_loading(page: Any) -> bool:
+    result = page.call("Runtime.evaluate", {
+        "expression": "document.readyState",
+        "returnByValue": True,
+    })
+    return (result.get("result") or {}).get("value") != "complete"
+
+
+def execute_js_file(page: Any, js_path: Path) -> Any:
+    if not js_path.is_file():
+        raise ChromeError("Missing extractor: %s" % js_path)
+    expression = js_path.read_text(encoding="utf-8")
+    result = page.call(
+        "Runtime.evaluate",
+        {"expression": expression, "returnByValue": True},
+        timeout=45,
+    )
+    raw = value_from_evaluate(result)
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ChromeError("Page script did not return JSON: %s" % raw[:400]) from exc
+
+
+def apply_search_sort(page: Any) -> dict:
+    try:
+        result = execute_js_file(page, JS_APPLY_SEARCH_SORT)
+    except Exception as exc:
+        return {"ok": False, "applied": False, "error": str(exc)}
+    if isinstance(result, dict):
+        return result
+    return {"ok": False, "applied": False, "error": "Unexpected filter script result"}
+
+
+def run_page_search(page: Any, keyword: str, sort: Optional[str], sleep: Any, place: Any) -> dict:
+    """One retrieval on an already connected page. `place` shows or hides that window."""
+    plan = plan_retrieval(keyword, sort)
+    if plan["mode"] == "search" and not plan["keyword"]:
+        raise ChromeError("Type a keyword first")
+    url = plan["url"]
+    sort = plan["sort"]
+    try:
+        page.call("Page.enable")
+    except ChromeError:
+        pass
+    page.call("Page.navigate", {"url": url})
+    place(page, visible=False)
+    wait_until_ready(page, SEARCH_READY_TIMEOUT, 2.0, sleep)
+    sort_filter = None
+    if plan["mode"] == "search" and sort == "likes":
+        sort_filter = apply_search_sort(page)
+        sleep(SEARCH_SORT_SETTLE)
+    try:
+        page.call("Runtime.evaluate", {
+            "expression": "window.scrollTo(0, 900); true;",
+            "returnByValue": True,
+        })
+        sleep(1.4)
+    except ChromeError:
+        pass
+    data = execute_js_file(page, JS_SEARCH)
+    if not isinstance(data, dict):
+        raise ChromeError("Unexpected search result")
+    place(page, visible=bool(data.get("loginWall")))
+    data["keyword"] = plan["keyword"]
+    data["retrieval"] = plan["mode"]
+    if sort:
+        data["sort"] = sort
+        if sort_filter is not None:
+            data["sort_filter"] = sort_filter
+    return data
+
+
+class WindowsChromeSession:
+    def __init__(self, connector: Any = None, sleep: Any = None) -> None:
+        self.connector = connector if connector is not None else LiveConnector()
+        self._sleep = sleep or time.sleep
+
+    def close_window(self) -> None:
+        try:
+            self.connector.close()
+        except Exception:
+            pass
+
+    def search(self, keyword: str, sort: Optional[str] = None) -> dict:
+        page = self.connector.connect()
+        return run_page_search(page, keyword, sort, self._sleep, place_browser_window)

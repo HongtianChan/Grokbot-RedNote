@@ -27,29 +27,31 @@
 
 <p>目前还在开发状态，如有bug欢迎小红书私信，想只夸夸我也不是不可以啦～ -v-</p>
 
-<p><sub>仅支持 macOS · 开发中</sub></p>
+<p><sub>macOS 与 Windows · 开发中</sub></p>
 
 </div>
 
 > [!IMPORTANT]
-> 这是一个**非官方**工具，开源（干活不易求打赏-v-）。它使用你自己 *已登录* 的默认浏览器访问小红书网页，与小红书、xAI 均无合作、授权。
+> 这是一个**非官方**工具，开源（干活不易求打赏-v-）。搜索使用单独的 Chrome 或 Edge 配置，屏幕上不会打开浏览器窗口。macOS 上搜索时会打开伴侣窗口。只有小红书要求登录时，那个窗口才会出现。与小红书、xAI 均无合作、授权。
 
 ## 它是什么
 
-Grokbot-RedNote 是给 Grok Bot 用的插件。它在已登录账号的浏览器里执行小红书搜索，获取标题和链接，再发回和 Grok Bot 的聊天。在这台 Mac 上只搜一次，默认按最多点赞，只取第一屏，最多 20 条，然后停止。不打开笔记，不翻页，也不做筛选或需求判断。
+Grokbot-RedNote 是给 Grok Bot 用的插件。它在已登录账号的浏览器里执行小红书搜索，获取标题和链接，再发回和 Grok Bot 的聊天。只搜一次，默认按最多点赞，只取第一屏，最多 20 条，然后停止。不打开笔记，不翻页，也不做筛选或需求判断。macOS 和 Windows 各用各的本机服务，不共享文件，也不共享浏览器配置。
 
 公开仓库每天 10 次。
 
 ## 隐私
 
-搜索在你这台 Mac 上完成。本机服务只监听 `127.0.0.1`。它通过你已经登录的默认浏览器打开小红书网页（Google Chrome、Safari 或 Microsoft Edge），所以这次搜索会发给小红书，和你自己在浏览器里搜索一样。搜索词、笔记标题和链接不会发到作者的服务器。每日次数记在本机。这里没有账号系统。
+在 macOS 上，搜索在你这台 Mac 上完成。本机服务只监听 `127.0.0.1`。它使用 `~/Library/Application Support/Grokbot-RedNote` 里单独的 Chrome 或 Edge 配置，浏览器保持隐藏。日常使用的浏览器不会被读取，也不会被带到前面。伴侣窗口留在前面。这次搜索会发给小红书，和你自己在浏览器里搜索一样。搜索词、笔记标题和链接不会发到作者的服务器。服务日志只记路径，例如 `GET /search`，不记搜索词。每日次数记在本机。这里没有账号系统。
+
+在 Windows 上，同一个服务只监听 `127.0.0.1`。现在的 Chrome 和 Edge 不会在日常配置上打开调试端口，所以服务会使用放在 `%LOCALAPPDATA%\Grokbot-RedNote` 的单独配置，并把窗口留在屏幕外。小红书要求登录时，窗口才会出现。日常使用的浏览器配置不会被读取。搜索词、笔记标题和链接不会发到作者的服务器。服务日志只记路径，例如 `GET /search`，不记搜索词。每日次数记在这台电脑上。
 
 ## 商店审核
 
-审核需要本机服务已经在跑，并且默认浏览器里登录了小红书。
+审核需要本机服务已经在跑，并且在插件自己的浏览器里登录过一次小红书。
 
-1. 在 Grok Bot 里从本仓库安装插件，并在这台 Mac 上运行服务。
-2. 用默认浏览器登录一次小红书网页（Google Chrome、Safari 或 Microsoft Edge）。
+1. 在 Grok Bot 里从本仓库安装插件，并在这台电脑上运行服务。
+2. 若服务把 Chrome 或 Edge 窗口带到屏幕上，登录一次。之后的搜索保持隐藏，并沿用这次登录。
 3. 对 Bot 说一个搜索词，例如：一个人在家自拍补光。
 4. 成功时，回复里最多 20 条笔记的标题和链接，并且没有第二次搜索。
 
@@ -57,13 +59,19 @@ Grokbot-RedNote 是给 Grok Bot 用的插件。它在已登录账号的浏览器
 
 ## 环境要求
 
+### macOS
+
 - 系统自带的 `/usr/bin/python3`，版本 3.9 或更高，无需 `pip install`。搜索服务本身只需要这个版本的 Python
 - `curl`（`install.sh` 用它检查服务是否已启动）
-- 先用默认浏览器登录 [小红书网页](https://www.rednote.com/)。支持 Google Chrome、Safari 和 Microsoft Edge。
-
-上面这些是本机服务的要求，它仅支持 macOS。
+- Google Chrome 或 Microsoft Edge。服务使用单独的隐藏配置。若窗口出现在屏幕上，再登录 [小红书网页](https://www.rednote.com/)。日常使用的浏览器可以继续开着。
 
 若缺少 `/usr/bin/python3`，运行 `./install.sh` 时脚本会提示安装 macOS Command Line Tools（`xcode-select --install`）。
+
+### Windows
+
+- 从 [python.org](https://www.python.org/downloads/windows/) 安装 Python 3.9 或更高版本，并勾选 py launcher。无需 `pip install`。Windows 不自带 Python。
+- Google Chrome 或 Microsoft Edge。服务使用单独的配置。若窗口出现在屏幕上，再登录 [小红书网页](https://www.rednote.com/)。
+- PowerShell 5.1。Windows 10 和 Windows 11 已经自带。
 
 ## 克隆
 
@@ -80,6 +88,22 @@ cd Grokbot-RedNote
 
 若不想用 LaunchAgent，也可以在项目根目录运行 `./start-service.sh`。它会执行 `/usr/bin/python3 src/grokbot_rednote.py --service`，在前台启动同一个本地服务。不要在服务已经运行时再执行一次（包括刚跑完 `./install.sh` 之后），否则会因端口被占用而失败。
 
+## install.ps1
+
+在 Windows 上，于项目根目录运行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+它会登记一个当前用户的登录任务，名称是 `Grokbot-RedNote`，在登录时执行 `py -3 src/grokbot_rednote.py --service`。端口 `18765` 空闲时会立刻启动服务。若已经有健康的服务在跑，只写入任务，不另起一份进程。本地服务地址是 `http://127.0.0.1:18765`。日志在 `%TEMP%\grokbot-rednote-service.log`。
+
+搜索留在屏幕外。若小红书要求登录，属于本程序的 Chrome 或 Edge 窗口会出现。之后的搜索会沿用这次登录。日常使用的浏览器可以继续开着。
+
+## start-service.ps1
+
+若不想用计划任务，在项目根目录运行 `.\start-service.ps1`。它会在前台启动同一个服务。不要在服务已经运行时再执行一次（包括刚跑完 `install.ps1` 之后），否则会因端口被占用而失败。
+
 ## 确认服务在运行
 
 ```sh
@@ -90,7 +114,7 @@ curl http://127.0.0.1:18765/health
 
 ## 如何使用
 
-保持服务运行，让 Grok Bot 调用本地搜索接口，例如：
+保持服务运行，让 Grok Bot 调用本地服务。没有具体主题的请求，例如今日热点，会打开发现页，并按卡片上的赞数排序，不会把这句话打进搜索框。有明确主题时才搜索，例如：
 
 ```sh
 curl 'http://127.0.0.1:18765/search?q=关键词'

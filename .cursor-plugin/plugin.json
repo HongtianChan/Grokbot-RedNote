@@ -1,6 +1,6 @@
 {
   "name": "grokbot-rednote",
-  "description": "One Xiaohongshu search on this Mac. Returns up to 20 most-liked notes, then stops.",
+  "description": "One screen of Xiaohongshu notes on this computer. Defaults to the discover feed, ranked by likes. Uses search only for a named subject.",
   "version": "0.1.0",
   "author": {
     "name": "Hongtian Chan"
