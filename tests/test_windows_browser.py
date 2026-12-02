@@ -23,6 +23,8 @@ from windows_browser import (  # noqa: E402
     decide_launch,
     edge_candidates,
     encode_client_frame,
+    logged_in_cookie,
+    pick_existing_page,
     progid_kind,
     value_from_evaluate,
     WindowsChromeSession,
@@ -234,6 +236,56 @@ class SessionTests(unittest.TestCase):
         session = WindowsChromeSession(connector=connector, sleep=lambda _seconds: None)
         session.close_window()
         self.assertTrue(connector.closed)
+
+
+class OpenPageTests(unittest.TestCase):
+    def test_saved_page_stays_when_it_is_still_open(self):
+        pages = [
+            {
+                "type": "page",
+                "id": "saved",
+                "url": "https://www.xiaohongshu.com/login",
+                "webSocketDebuggerUrl": "ws://saved",
+            },
+            {
+                "type": "page",
+                "id": "blank",
+                "url": "about:blank",
+                "webSocketDebuggerUrl": "ws://blank",
+            },
+        ]
+        self.assertEqual(pick_existing_page(pages, "saved")["id"], "saved")
+
+    def test_leftover_page_is_reused_instead_of_a_new_window(self):
+        pages = [
+            {
+                "type": "page",
+                "id": "blank",
+                "url": "about:blank",
+                "webSocketDebuggerUrl": "ws://blank",
+            },
+            {
+                "type": "page",
+                "id": "home",
+                "url": "https://www.xiaohongshu.com/explore",
+                "webSocketDebuggerUrl": "ws://home",
+            },
+        ]
+        self.assertEqual(pick_existing_page(pages, "missing")["id"], "home")
+
+    def test_ignores_targets_that_are_not_pages(self):
+        pages = [
+            {"type": "iframe", "id": "frame", "webSocketDebuggerUrl": "ws://frame"},
+            {"type": "page", "id": "bare"},
+        ]
+        self.assertIsNone(pick_existing_page(pages, "bare"))
+        self.assertIsNone(pick_existing_page([], ""))
+
+    def test_login_cookie_is_web_session(self):
+        self.assertTrue(logged_in_cookie([{"name": "web_session", "value": "abc"}]))
+        self.assertFalse(logged_in_cookie([{"name": "web_session", "value": ""}]))
+        self.assertFalse(logged_in_cookie([{"name": "a1", "value": "abc"}]))
+        self.assertFalse(logged_in_cookie(None))
 
 
 class LaunchArgsTests(unittest.TestCase):

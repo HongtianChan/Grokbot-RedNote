@@ -489,14 +489,9 @@ class LiveConnector:
             pages = _http_json("GET", base + "/json/list", timeout=3)
         except (OSError, ValueError):
             pages = []
-        if isinstance(pages, list):
-            for page in pages:
-                if not isinstance(page, dict):
-                    continue
-                if page.get("type") != "page":
-                    continue
-                if saved and page.get("id") == saved and page.get("webSocketDebuggerUrl"):
-                    return page
+        chosen = pick_existing_page(pages, saved)
+        if chosen is not None:
+            return chosen
         try:
             created = _http_json("PUT", base + "/json/new?about:blank", timeout=5)
         except (OSError, ValueError) as exc:
@@ -658,19 +653,120 @@ def apply_search_sort(page: Any) -> dict:
     return {"ok": False, "applied": False, "error": "Unexpected filter script result"}
 
 
+_SESSION_COOKIE = "web_session"
+_SESSION_URLS = (
+    "https://www.xiaohongshu.com/",
+    "https://edith.xiaohongshu.com/",
+    "https://www.rednote.com/",
+)
+_SIGN_IN = (
+    "The sign-in window is already on screen. "
+    "Finish signing in there. Do not open another window."
+)
+
+
+def pick_existing_page(pages: Any, saved_id: str) -> Optional[dict]:
+    """Return a page already open in this profile, or None if there are none.
+
+    A later search must keep the window the user signed in to. Opening a
+    second window reads a page that does not have that sign-in.
+    """
+    if not isinstance(pages, list):
+        return None
+    candidates = []
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        if page.get("type") != "page" or not page.get("webSocketDebuggerUrl"):
+            continue
+        candidates.append(page)
+    if saved_id:
+        for page in candidates:
+            if page.get("id") == saved_id:
+                return page
+    if not candidates:
+        return None
+
+    def rank(page: dict) -> tuple:
+        url = str(page.get("url") or "")
+        login = "/login" in url or "login_mode=" in url or "passport.xiaohongshu" in url
+        xhs = "xiaohongshu.com" in url or "rednote.com" in url
+        if xhs and not login:
+            return (0,)
+        if xhs:
+            return (1,)
+        if url.startswith("http://") or url.startswith("https://"):
+            return (2,)
+        return (3,)
+
+    candidates.sort(key=rank)
+    return candidates[0]
+
+
+def logged_in_cookie(cookies: Any) -> bool:
+    """True when Xiaohongshu has stored a sign-in cookie in this profile."""
+    if not isinstance(cookies, list):
+        return False
+    for cookie in cookies:
+        if not isinstance(cookie, dict) or cookie.get("name") != _SESSION_COOKIE:
+            continue
+        if str(cookie.get("value") or "").strip():
+            return True
+    return False
+
+
+def has_login_session(page: Any) -> bool:
+    try:
+        result = page.call("Network.getCookies", {"urls": list(_SESSION_URLS)})
+    except ChromeError:
+        return False
+    if not isinstance(result, dict):
+        return False
+    return logged_in_cookie(result.get("cookies"))
+
+
+def _page_snapshot(page: Any) -> dict:
+    try:
+        data = execute_js_file(page, JS_SEARCH)
+    except ChromeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _describe(data: dict, plan: dict, sort_filter: Optional[dict] = None) -> dict:
+    data["keyword"] = plan["keyword"]
+    data["retrieval"] = plan["mode"]
+    sort = plan["sort"]
+    if sort:
+        data["sort"] = sort
+        if sort_filter is not None:
+            data["sort_filter"] = sort_filter
+    if data.get("loginWall"):
+        data["sign_in"] = _SIGN_IN
+    return data
+
+
 def run_page_search(page: Any, keyword: str, sort: Optional[str], sleep: Any, place: Any) -> dict:
-    """One retrieval on an already connected page. `place` shows or hides that window."""
+    """One retrieval on an already connected page. `place` shows or hides that window.
+
+    A page that is still on the sign-in wall stays where it is. Navigating
+    it away, or hiding it, drops the sign-in the user just finished.
+    """
     plan = plan_retrieval(keyword, sort)
     if plan["mode"] == "search" and not plan["keyword"]:
         raise ChromeError("Type a keyword first")
-    url = plan["url"]
-    sort = plan["sort"]
     try:
         page.call("Page.enable")
     except ChromeError:
         pass
-    page.call("Page.navigate", {"url": url})
+    current = _page_snapshot(page)
+    if current.get("loginWall") and not has_login_session(page):
+        place(page, visible=True)
+        return _describe(current, plan)
+    url = plan["url"]
+    sort = plan["sort"]
     place(page, visible=False)
+    page.call("Page.navigate", {"url": url})
     wait_until_ready(page, SEARCH_READY_TIMEOUT, 2.0, sleep)
     sort_filter = None
     if plan["mode"] == "search" and sort == "likes":
@@ -688,13 +784,7 @@ def run_page_search(page: Any, keyword: str, sort: Optional[str], sleep: Any, pl
     if not isinstance(data, dict):
         raise ChromeError("Unexpected search result")
     place(page, visible=bool(data.get("loginWall")))
-    data["keyword"] = plan["keyword"]
-    data["retrieval"] = plan["mode"]
-    if sort:
-        data["sort"] = sort
-        if sort_filter is not None:
-            data["sort_filter"] = sort_filter
-    return data
+    return _describe(data, plan, sort_filter)
 
 
 class WindowsChromeSession:

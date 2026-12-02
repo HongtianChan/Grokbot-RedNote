@@ -83,7 +83,7 @@ cd Grokbot-RedNote
 
 ## install.sh
 
-Run `./install.sh` from the project root. It checks Python and removes a leftover LaunchAgent if one was installed. It does not leave a service running. The service starts when the app or a search calls it, and exits about 20 seconds after the last request. Its browser quits when the search finishes. A Xiaohongshu sign-in window stays on screen so it can be closed. The local service address, while it is running, is `http://127.0.0.1:18765`.
+Run `./install.sh` from the project root. It checks Python and removes a leftover LaunchAgent if one was installed. It does not leave a service running. The service starts when the app or a search calls it, and exits about 5 minutes after the last search. Quitting Grok Bot stops it too. A sign-in window keeps it up until that window is closed, or for 15 minutes if it is left open. Its browser quits when the search finishes. A Xiaohongshu sign-in window stays on screen so it can be closed. The local service address, while it is running, is `http://127.0.0.1:18765`.
 
 ## start-service.sh
 

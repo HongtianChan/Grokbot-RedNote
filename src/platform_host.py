@@ -147,6 +147,59 @@ def read_https_progid() -> str:
     )
 
 
+def is_grok_bot_app(command: str) -> bool:
+    """The Grok Bot application itself.
+
+    Helper processes are part of the same app but come and go on their own.
+    Grok Bot Anywhere is a different application.
+    """
+    text = (command or "").replace("\\", "/").strip()
+    folded = text.casefold()
+    if not folded or "grok bot anywhere" in folded or "grok bot helper" in folded or "--type=" in folded:
+        return False
+    mac = "/grok bot.app/contents/macos/grok bot"
+    index = folded.find(mac)
+    if index != -1 and _ends_exe(folded, index + len(mac)):
+        return True
+    win = "/grok bot.exe"
+    index = folded.find(win)
+    if index != -1 and _ends_exe(folded, index + len(win)):
+        return True
+    return False
+
+
+def _ends_exe(text: str, index: int) -> bool:
+    if index >= len(text):
+        return True
+    return text[index] in " \t\"'"
+
+
+def grok_bot_pid(lines: list) -> int:
+    """PID of the running Grok Bot app, or 0 when it is not running."""
+    for line in lines or []:
+        text = (line or "").strip()
+        pid_text, _, command = text.partition(" ")
+        if pid_text.isdigit() and is_grok_bot_app(command):
+            return int(pid_text)
+    return 0
+
+
+def host_has_quit(host_pid: int, lines: Optional[list]) -> bool:
+    """True when the Grok Bot we started under has exited.
+
+    A service started while Grok Bot is not open is not tied to it.
+    A failed process listing must not look like a quit.
+    """
+    if host_pid <= 0 or lines is None:
+        return False
+    for line in lines:
+        text = (line or "").strip()
+        pid_text, _, command = text.partition(" ")
+        if pid_text == str(host_pid) and is_grok_bot_app(command):
+            return False
+    return True
+
+
 def _reg_value(hive: int, subkey: str, name: str) -> str:
     if winreg is None:
         return ""

@@ -7,7 +7,8 @@ window, and macOS pulls off-screen bounds back onto the desktop, which also
 brings the user's other windows forward. This launches a separate profile
 with `open -j` (hidden) and creates the page in the background. The process
 is quit when the search finishes. It is shown only when Xiaohongshu asks
-for sign-in, and that window stays so it can be closed.
+for sign-in. That same window stays up until sign-in is finished. A later
+search reuses it and does not open another one.
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ from windows_browser import (
     _window_id_from,
     browser_profile_dir,
     decide_launch,
+    pick_existing_page,
     pid_from_command_lines,
     run_page_search,
     should_quit_search_browser,
@@ -168,6 +170,7 @@ class MacConnector:
         self.target_id = ""
         self.pid = 0
         self.profile = ""
+        self.reused_page = False
         self._ws: Optional[WsClient] = None
 
     def connect(self) -> CdpPage:
@@ -179,7 +182,11 @@ class MacConnector:
         self.target_id = str(info.get("id") or "")
         self._save_target(self.target_id)
         self._ws = WsClient(ws_url)
-        self.set_visible(False)
+        # A brand-new window starts hidden. A window the user is signing
+        # in to stays where it is; hiding it here is what made the next
+        # search look like a fresh login.
+        if not self.reused_page:
+            self.set_visible(False)
         return CdpPage(self._ws)
 
     def close(self) -> None:
@@ -260,14 +267,11 @@ class MacConnector:
             pages = _http_json("GET", base + "/json/list", timeout=3)
         except (OSError, ValueError):
             pages = []
-        if isinstance(pages, list):
-            for page in pages:
-                if not isinstance(page, dict):
-                    continue
-                if page.get("type") != "page":
-                    continue
-                if saved and page.get("id") == saved and page.get("webSocketDebuggerUrl"):
-                    return page
+        chosen = pick_existing_page(pages if isinstance(pages, list) else [], saved)
+        if chosen is not None:
+            self.reused_page = True
+            return chosen
+        self.reused_page = False
         return self._open_background_page(base)
 
     def _open_background_page(self, base: str) -> dict:

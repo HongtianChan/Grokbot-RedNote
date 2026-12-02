@@ -15,6 +15,9 @@ if str(SRC) not in sys.path:
 from platform_host import (  # noqa: E402
     cache_dir,
     companion_open_args,
+    grok_bot_pid,
+    host_has_quit,
+    is_grok_bot_app,
     parse_ioreg_uuid,
     service_log_path,
     state_dir,
@@ -86,6 +89,35 @@ class CompanionTests(unittest.TestCase):
                 "./windows/start-pet.ps1",
             ],
         )
+
+
+class GrokBotProcessTests(unittest.TestCase):
+    def test_matches_the_app_and_ignores_helpers_and_anywhere(self):
+        app = "/Applications/Grok Bot.app/Contents/MacOS/Grok Bot"
+        helper = (
+            "/Applications/Grok Bot.app/Contents/Frameworks/"
+            "Grok Bot Helper.app/Contents/MacOS/Grok Bot Helper"
+        )
+        anywhere = "/Applications/Grok Bot Anywhere.app/Contents/MacOS/Grok Bot Anywhere"
+        self.assertTrue(is_grok_bot_app(app))
+        self.assertFalse(is_grok_bot_app(helper))
+        self.assertFalse(is_grok_bot_app(anywhere))
+        self.assertFalse(is_grok_bot_app(app + " --type=renderer"))
+        self.assertTrue(is_grok_bot_app("C:/Program Files/Grok Bot/Grok Bot.exe"))
+        self.assertTrue(is_grok_bot_app("\"C:/Program Files/Grok Bot/Grok Bot.exe\""))
+        self.assertFalse(is_grok_bot_app("C:/Program Files/Grok Bot Anywhere/Grok Bot Anywhere.exe"))
+
+    def test_quit_follows_the_pid_captured_at_startup(self):
+        app = "96991 /Applications/Grok Bot.app/Contents/MacOS/Grok Bot"
+        helper = (
+            "22087 /Applications/Grok Bot.app/Contents/Frameworks/"
+            "Grok Bot Helper.app/Contents/MacOS/Grok Bot Helper"
+        )
+        self.assertEqual(grok_bot_pid([helper, app]), 96991)
+        self.assertFalse(host_has_quit(96991, [helper, app]))
+        self.assertTrue(host_has_quit(96991, [helper]))
+        self.assertFalse(host_has_quit(0, [helper]))
+        self.assertFalse(host_has_quit(96991, None))
 
 
 class IoregParseTests(unittest.TestCase):

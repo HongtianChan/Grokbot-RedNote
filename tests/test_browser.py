@@ -110,9 +110,30 @@ class _Page:
         return {}
 
 
+class _SequencedPage(_Page):
+    """First extract is the page already open. Later extracts follow navigation."""
+
+    def __init__(self, payloads, cookies=None):
+        super().__init__(payloads[0] if payloads else {})
+        self._payloads = list(payloads)
+        self._cookies = cookies or []
+
+    def call(self, method, params=None, timeout=30):
+        params = params or {}
+        if method == "Network.getCookies":
+            self.calls.append((method, params))
+            return {"cookies": self._cookies}
+        if method == "Runtime.evaluate":
+            expr = params.get("expression") or ""
+            if expr not in ("document.readyState",) and "scrollTo" not in expr and "最多点赞" not in expr:
+                if self._payloads:
+                    self.payload = self._payloads.pop(0)
+        return super().call(method, params, timeout)
+
+
 class _Connector:
-    def __init__(self, payload):
-        self.page = _Page(payload)
+    def __init__(self, payload=None, page=None):
+        self.page = page if page is not None else _Page(payload)
         self.closed = False
         self.quit = False
 
@@ -156,8 +177,11 @@ class SessionTests(unittest.TestCase):
         )
         data = session.search("补光")
         self.assertTrue(data["loginWall"])
+        self.assertIn("already on screen", data["sign_in"])
         self.assertTrue(shown[-1])
         self.assertFalse(connector.quit)
+        methods = [method for method, _params in connector.page.calls]
+        self.assertNotIn("Page.navigate", methods)
         bounds = [
             params.get("bounds") or {}
             for method, params in connector.page.calls
@@ -165,6 +189,25 @@ class SessionTests(unittest.TestCase):
         ]
         self.assertEqual(bounds[0].get("windowState"), "normal")
         self.assertGreaterEqual(bounds[0].get("left"), 0)
+
+    def test_session_cookie_searches_the_open_window(self):
+        page = _SequencedPage(
+            [
+                {"ok": True, "loginWall": True, "notes": []},
+                {"ok": True, "notes": [{"title": "补光", "url": "https://www.rednote.com/explore/abc"}]},
+            ],
+            cookies=[{"name": "web_session", "value": "session-1"}],
+        )
+        connector = _Connector(page=page)
+        shown = []
+        session = ChromeSession(connector=connector, sleep=lambda _seconds: None, hider=shown.append)
+        data = session.search("补光")
+        navigations = [method for method, _params in page.calls if method == "Page.navigate"]
+        self.assertEqual(navigations, ["Page.navigate"])
+        self.assertEqual(data["notes"][0]["title"], "补光")
+        self.assertNotIn("loginWall", data)
+        self.assertFalse(shown[-1])
+        self.assertTrue(connector.quit)
 
     def test_close_window_closes_the_page(self):
         connector = _Connector({"ok": True, "notes": []})
