@@ -163,11 +163,16 @@ class _Connector:
     def __init__(self):
         self.page = _Page()
         self.closed = False
+        self.quit = False
 
     def connect(self):
         return self.page
 
     def close(self):
+        self.closed = True
+
+    def quit_browser(self):
+        self.quit = True
         self.closed = True
 
 
@@ -187,6 +192,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(data["notes"][0]["title"], "补光")
         self.assertEqual(data["sort"], "likes")
         self.assertTrue(data["sort_filter"]["applied"])
+        self.assertTrue(connector.quit)
 
     def test_hot_request_opens_the_discover_feed(self):
         connector = _Connector()

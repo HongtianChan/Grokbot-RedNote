@@ -22,7 +22,7 @@ from chrome_session import (  # noqa: E402
     process_visibility_script,
 )
 from search_query import ChromeError  # noqa: E402
-from windows_browser import DEBUG_PORT  # noqa: E402
+from windows_browser import DEBUG_PORT, pid_from_command_lines, should_quit_search_browser  # noqa: E402
 
 
 class ChooseMacBrowserTests(unittest.TestCase):
@@ -75,6 +75,20 @@ class HiddenLaunchTests(unittest.TestCase):
         self.assertIn("set frontmost of p to true", shown)
         self.assertNotIn("activate", shown)
 
+    def test_pid_matches_only_the_dedicated_browser(self):
+        profile = "/Users/ada/Library/Application Support/Grokbot-RedNote/Browser/Chrome"
+        lines = [
+            "10 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "20 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --type=renderer --user-data-dir=%s" % profile,
+            "30 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=%s --remote-debugging-port=18766" % profile,
+        ]
+        self.assertEqual(pid_from_command_lines(lines, profile), 30)
+        self.assertEqual(pid_from_command_lines(lines, ""), 0)
+
+    def test_sign_in_is_the_only_browser_left_open(self):
+        self.assertTrue(should_quit_search_browser({"ok": True, "notes": []}))
+        self.assertFalse(should_quit_search_browser({"ok": True, "loginWall": True}))
+
 
 class _Page:
     def __init__(self, payload):
@@ -100,12 +114,16 @@ class _Connector:
     def __init__(self, payload):
         self.page = _Page(payload)
         self.closed = False
+        self.quit = False
 
     def connect(self):
         return self.page
 
     def close(self):
         self.closed = True
+
+    def quit_browser(self):
+        self.quit = True
 
 
 class SessionTests(unittest.TestCase):
@@ -124,6 +142,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(data["notes"][0]["title"], "补光")
         self.assertTrue(shown)
         self.assertFalse(shown[-1])
+        self.assertTrue(connector.quit)
         methods = [method for method, _params in connector.page.calls]
         self.assertNotIn("Browser.setWindowBounds", methods)
 
@@ -138,6 +157,7 @@ class SessionTests(unittest.TestCase):
         data = session.search("补光")
         self.assertTrue(data["loginWall"])
         self.assertTrue(shown[-1])
+        self.assertFalse(connector.quit)
         bounds = [
             params.get("bounds") or {}
             for method, params in connector.page.calls
@@ -150,4 +170,4 @@ class SessionTests(unittest.TestCase):
         connector = _Connector({"ok": True, "notes": []})
         session = ChromeSession(connector=connector, sleep=lambda _seconds: None, hider=lambda _visible: None)
         session.close_window()
-        self.assertTrue(connector.closed)
+        self.assertTrue(connector.quit)

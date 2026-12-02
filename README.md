@@ -82,11 +82,11 @@ cd Grokbot-RedNote
 
 ## install.sh
 
-Run `./install.sh` from the project root. It writes `launchd/com.drunk.grokbotrednote.plist` to `~/Library/LaunchAgents/com.drunk.grokbotrednote.plist` (filling in this machine's project path, so you do not have to edit paths by hand) and starts `/usr/bin/python3 src/grokbot_rednote.py --service`. If a healthy service is already running on port `18765`, the script writes the LaunchAgent file but does not load it yet, so it will not start a second copy. The local service address is `http://127.0.0.1:18765`.
+Run `./install.sh` from the project root. It checks Python and removes a leftover LaunchAgent if one was installed. It does not leave a service running. The service starts when the app or a search calls it, and exits about 20 seconds after the last request. Its browser quits when the search finishes. A Xiaohongshu sign-in window stays on screen so it can be closed. The local service address, while it is running, is `http://127.0.0.1:18765`.
 
 ## start-service.sh
 
-If you do not want a LaunchAgent, you can run `./start-service.sh` from the project root instead. It runs `/usr/bin/python3 src/grokbot_rednote.py --service` and starts the same local service in the foreground. Do not run it again while the service is already running (including right after `./install.sh`), or it will fail because the port is already in use.
+Run `./start-service.sh` from the project root to start `/usr/bin/python3 src/grokbot_rednote.py --service` in the foreground. It exits on its own when idle. Do not run it again while that process is still up, or it will fail because the port is already in use.
 
 ## install.ps1
 
@@ -96,25 +96,25 @@ On Windows, run this from the project root:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-It registers a per-user scheduled task named `Grokbot-RedNote` that starts `py -3 src/grokbot_rednote.py --service` at logon, and starts the service now when port `18765` is free. If a healthy service is already running, the task is written and the current process is left alone. The local service address is `http://127.0.0.1:18765`. The log is `%TEMP%\grokbot-rednote-service.log`.
+It checks Python and removes a leftover logon task named `Grokbot-RedNote` if one was registered. It does not leave a service running. Start `py -3 src/grokbot_rednote.py --service` when you want a search; it exits when idle. The log is `%TEMP%\grokbot-rednote-service.log`.
 
 Searches stay off-screen. If Xiaohongshu asks for sign-in, that Chrome or Edge window comes on-screen. Later searches reuse the sign-in. Your everyday browser can stay open.
 
 ## start-service.ps1
 
-If you do not want the scheduled task, run `.\start-service.ps1` from the project root. It runs the same service in the foreground. Do not run it again while the service is already running (including right after `install.ps1`), or it will fail because the port is already in use.
+Run `.\start-service.ps1` from the project root to start the same service in the foreground. It exits when idle. Do not run it again while that process is still up, or it will fail because the port is already in use.
 
-## Check that the service is running
+## Check the service while it is in use
 
 ```sh
 curl http://127.0.0.1:18765/health
 ```
 
-A response that includes `"ok": true` means the service is up.
+A response that includes `"ok": true` means the service is up. No response means it is idle and not running.
 
 ## How to use it
 
-Keep the service running, and let Grok Bot call the local service. A request with no specific subject, such as today's hot notes, opens the discover feed and ranks the visible cards by like count. It does not type that sentence into the search box. A named subject still uses search, for example:
+Let Grok Bot call the local service. If nothing is listening, start `src/grokbot_rednote.py --service` first; it exits after it has been idle. A request with no specific subject, such as today's hot notes, opens the discover feed and ranks the visible cards by like count. It does not type that sentence into the search box. A named subject still uses search, for example:
 
 ```sh
 curl 'http://127.0.0.1:18765/search?q=keyword'

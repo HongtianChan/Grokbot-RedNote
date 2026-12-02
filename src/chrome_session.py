@@ -6,7 +6,8 @@ The everyday browser cannot host this search. AppleScript creates a real
 window, and macOS pulls off-screen bounds back onto the desktop, which also
 brings the user's other windows forward. This launches a separate profile
 with `open -j` (hidden) and creates the page in the background. The process
-stays hidden. It is shown only when Xiaohongshu asks for sign-in.
+is quit when the search finishes. It is shown only when Xiaohongshu asks
+for sign-in, and that window stays so it can be closed.
 """
 from __future__ import annotations
 
@@ -28,7 +29,10 @@ from windows_browser import (
     _window_id_from,
     browser_profile_dir,
     decide_launch,
+    pid_from_command_lines,
     run_page_search,
+    should_quit_search_browser,
+    terminate_pid,
 )
 
 STATE_DIR = current_state_dir()
@@ -117,9 +121,7 @@ def mac_command_lines() -> list:
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
-def browser_pid(profile: str) -> int:
-    if not profile:
-        return 0
+def _mac_pid_lines() -> list:
     try:
         result = subprocess.run(
             ["ps", "-ax", "-o", "pid=,command="],
@@ -128,14 +130,12 @@ def browser_pid(profile: str) -> int:
             timeout=5,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return 0
-    for line in result.stdout.splitlines():
-        if profile not in line or "--type=" in line:
-            continue
-        pid_text = line.strip().split(None, 1)[0]
-        if pid_text.isdigit():
-            return int(pid_text)
-    return 0
+        return []
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def browser_pid(profile: str) -> int:
+    return pid_from_command_lines(_mac_pid_lines(), profile)
 
 
 def show_browser_window(page: Any) -> None:
@@ -198,6 +198,13 @@ class MacConnector:
             self._ws = None
         self.target_id = ""
         self._save_target("")
+
+    def quit_browser(self) -> None:
+        """Close the page, then quit only this profile's browser."""
+        self.close()
+        pid = self.pid or browser_pid(self.profile)
+        self.pid = 0
+        terminate_pid(pid)
 
     def set_visible(self, visible: bool) -> None:
         pid = self.pid or browser_pid(self.profile)
@@ -342,21 +349,35 @@ class ChromeSession:
         else:
             self._hider = self.connector.set_visible
 
-    def close_window(self) -> None:
+    def quit_browser(self) -> None:
         try:
+            quitter = getattr(self.connector, "quit_browser", None)
+            if quitter is not None:
+                quitter()
+                return
             self.connector.close()
         except Exception:
             pass
 
+    def close_window(self) -> None:
+        self.quit_browser()
+
     def search(self, keyword: str, sort: Optional[str] = None) -> dict:
         page = self.connector.connect()
-        return run_page_search(
-            page,
-            keyword,
-            sort,
-            self._sleep,
-            self._place,
-        )
+        try:
+            data = run_page_search(
+                page,
+                keyword,
+                sort,
+                self._sleep,
+                self._place,
+            )
+        except Exception:
+            self.quit_browser()
+            raise
+        if should_quit_search_browser(data):
+            self.quit_browser()
+        return data
 
     def _place(self, page: Any, *, visible: bool) -> None:
         if visible:

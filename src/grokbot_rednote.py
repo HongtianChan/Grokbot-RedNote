@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
 import threading
+import time
 import traceback
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -37,6 +39,7 @@ else:
 SERVICE_HOST = "127.0.0.1"
 SERVICE_PORT = 18765
 SEARCH_NOTE_CAP = 20
+IDLE_EXIT_SECONDS = 20
 HISTORY_CAP = 20
 ROOT = SRC_DIR.parent
 AVATAR_DIR = ROOT / "avatar"
@@ -54,6 +57,15 @@ _MEDIA = {
 _lock = threading.Lock()
 _session = ChromeSession()
 _activity_lock = threading.Lock()
+_touch_lock = threading.Lock()
+_hold_lock = threading.Lock()
+_stop_lock = threading.Lock()
+_last_touch = 0.0
+_login_hold = False
+_stopped = False
+_force_stop = False
+_inflight_lock = threading.Lock()
+_inflight = 0
 _activity: Optional[str] = None
 _activity_keyword = ""
 _error_lock = threading.Lock()
@@ -68,6 +80,98 @@ _last_results = {
     "count": 0,
     "notes": [],
 }
+
+
+def note_request(now: Optional[float] = None) -> None:
+    global _last_touch
+    with _touch_lock:
+        _last_touch = time.monotonic() if now is None else now
+
+
+def _last_request_at() -> float:
+    with _touch_lock:
+        return _last_touch
+
+
+def _is_busy() -> bool:
+    with _activity_lock:
+        return _activity is not None
+
+
+def _set_login_hold(holding: bool) -> None:
+    global _login_hold
+    with _hold_lock:
+        _login_hold = holding
+
+
+def _login_holding() -> bool:
+    with _hold_lock:
+        return _login_hold
+
+
+def service_should_exit(
+    now: float,
+    last_touch: float,
+    busy: bool,
+    idle_after: float,
+    open_requests: int = 0,
+) -> bool:
+    """True when nothing is in progress and no client has called recently."""
+    if busy or open_requests > 0:
+        return False
+    return (now - last_touch) >= idle_after
+
+
+def _begin_request() -> None:
+    global _inflight
+    with _inflight_lock:
+        _inflight += 1
+    note_request()
+
+
+def _end_request() -> None:
+    global _inflight
+    note_request()
+    with _inflight_lock:
+        if _inflight > 0:
+            _inflight -= 1
+
+
+def _open_requests() -> int:
+    with _inflight_lock:
+        return _inflight
+
+
+def _release_owned_browser() -> None:
+    # A sign-in window is visible and closable. Leaving it lets the
+    # sign-in finish after this process has exited.
+    if _login_holding():
+        return
+    _session.quit_browser()
+
+
+def _stop_service(server: ThreadingHTTPServer) -> None:
+    global _stopped
+    with _stop_lock:
+        if _stopped:
+            return
+        _stopped = True
+    _release_owned_browser()
+    threading.Thread(target=server.shutdown, daemon=True).start()
+
+
+def _idle_watch(server: ThreadingHTTPServer) -> None:
+    while True:
+        time.sleep(1)
+        if _force_stop or service_should_exit(
+            time.monotonic(),
+            _last_request_at(),
+            _is_busy(),
+            IDLE_EXIT_SECONDS,
+            _open_requests(),
+        ):
+            _stop_service(server)
+            return
 
 
 def _set_activity(kind: Optional[str], keyword: str = "") -> None:
@@ -232,6 +336,7 @@ def _run_search(keyword: str, sort: Optional[str] = None) -> dict:
         with _lock:
             data = _session.search(original, sort=sort)
     finally:
+        _set_login_hold(bool(data.get("loginWall")))
         # A sign-in window was just brought forward. Leave it there.
         if not data.get("loginWall"):
             _bring_gui_forward()
@@ -257,6 +362,7 @@ def _run_search(keyword: str, sort: Optional[str] = None) -> dict:
 
 class LocalHandler(BaseHTTPRequestHandler):
     def log_request(self, _code: object = "-", _size: object = "-") -> None:
+        note_request()
         sys.stderr.write("[Grokbot-RedNote] %s\n" % access_log_line(self.command, self.path))
 
     def log_message(self, fmt: str, *args) -> None:  # noqa: A003
@@ -295,10 +401,15 @@ class LocalHandler(BaseHTTPRequestHandler):
             self.rfile.read(length)
 
     def do_POST(self) -> None:  # noqa: N802
-        parsed = urlparse(self.path)
-        path = parsed.path.rstrip("/") or "/"
-        self._discard_body()
+        _begin_request()
         try:
+            parsed = urlparse(self.path)
+            path = parsed.path.rstrip("/") or "/"
+            self._discard_body()
+            if path == "/shutdown":
+                self._send(200, {"ok": True, "stopping": True})
+                _stop_service(self.server)
+                return None
             if path == "/clear-results":
                 return self._send(200, _clear_results())
             if path == "/clear-records":
@@ -307,12 +418,15 @@ class LocalHandler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()
             return self._send(500, {"ok": False, "error": str(exc)})
+        finally:
+            _end_request()
 
     def do_GET(self) -> None:  # noqa: N802
-        parsed = urlparse(self.path)
-        path = parsed.path.rstrip("/") or "/"
-        query = parse_qs(parsed.query)
+        _begin_request()
         try:
+            parsed = urlparse(self.path)
+            path = parsed.path.rstrip("/") or "/"
+            query = parse_qs(parsed.query)
             if path in ("/", "/index.html", "/ui"):
                 return self._send_file(AVATAR_DIR / "scene.html")
             if path.startswith("/avatar/"):
@@ -376,10 +490,20 @@ class LocalHandler(BaseHTTPRequestHandler):
                 "scene": "error",
                 "status_text": "出错了",
             })
+        finally:
+            _end_request()
 
 
 def _service_only() -> int:
+    note_request()
     server = ThreadingHTTPServer((SERVICE_HOST, SERVICE_PORT), LocalHandler)
+
+    def _handle_sigterm(_signum: int, _frame: object) -> None:
+        global _force_stop
+        _force_stop = True
+
+    signal.signal(signal.SIGTERM, _handle_sigterm)
+    threading.Thread(target=_idle_watch, args=(server,), daemon=True).start()
     print(
         "Grokbot-RedNote service on http://%s:%d  (GET /health /browse /search)"
         % (SERVICE_HOST, SERVICE_PORT),
@@ -390,7 +514,7 @@ def _service_only() -> int:
     except KeyboardInterrupt:
         print("\nStopped.", flush=True)
     finally:
-        _session.close_window()
+        _release_owned_browser()
         server.server_close()
     return 0
 

@@ -49,6 +49,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         pollTimer?.invalidate()
+        stopService()
+    }
+
+    private func stopService() {
+        guard let url = URL(string: "http://\(serviceHost):\(servicePort)/shutdown") else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 1.5
+        let sem = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: request) { _, _, _ in
+            sem.signal()
+        }.resume()
+        _ = sem.wait(timeout: .now() + 2)
         if startedService, let service, service.isRunning {
             service.terminate()
         }

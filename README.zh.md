@@ -82,11 +82,11 @@ cd Grokbot-RedNote
 
 ## install.sh
 
-在项目根目录运行 `./install.sh`。它会把 `launchd/com.drunk.grokbotrednote.plist` 写入 `~/Library/LaunchAgents/com.drunk.grokbotrednote.plist`（自动填入本机项目路径，无需手动改路径），并启动 `/usr/bin/python3 src/grokbot_rednote.py --service`。若端口 `18765` 上已经有健康的服务在运行，脚本会写入 LaunchAgent 文件但暂不加载，以免启动第二份进程。本地服务地址是 `http://127.0.0.1:18765`。
+在项目根目录运行 `./install.sh`。它会检查 Python，并卸掉以前装过的 LaunchAgent。它不会把服务留在后台。打开应用或发起搜索时服务才会启动，最后一次请求约 20 秒后退出。搜索结束时会关掉它自己的浏览器。小红书要求登录时，登录窗口会留在屏幕上，可以直接关闭。服务在运行时的地址是 `http://127.0.0.1:18765`。
 
 ## start-service.sh
 
-若不想用 LaunchAgent，也可以在项目根目录运行 `./start-service.sh`。它会执行 `/usr/bin/python3 src/grokbot_rednote.py --service`，在前台启动同一个本地服务。不要在服务已经运行时再执行一次（包括刚跑完 `./install.sh` 之后），否则会因端口被占用而失败。
+在项目根目录运行 `./start-service.sh`，会在前台执行 `/usr/bin/python3 src/grokbot_rednote.py --service`。空闲后它会自己退出。进程还在时不要再启动一次，否则会因端口被占用而失败。
 
 ## install.ps1
 
@@ -96,25 +96,25 @@ cd Grokbot-RedNote
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-它会登记一个当前用户的登录任务，名称是 `Grokbot-RedNote`，在登录时执行 `py -3 src/grokbot_rednote.py --service`。端口 `18765` 空闲时会立刻启动服务。若已经有健康的服务在跑，只写入任务，不另起一份进程。本地服务地址是 `http://127.0.0.1:18765`。日志在 `%TEMP%\grokbot-rednote-service.log`。
+它会检查 Python，并卸掉以前登记过的登录任务 `Grokbot-RedNote`。它不会把服务留在后台。需要搜索时再运行 `py -3 src/grokbot_rednote.py --service`，空闲后会自己退出。日志在 `%TEMP%\grokbot-rednote-service.log`。
 
 搜索留在屏幕外。若小红书要求登录，属于本程序的 Chrome 或 Edge 窗口会出现。之后的搜索会沿用这次登录。日常使用的浏览器可以继续开着。
 
 ## start-service.ps1
 
-若不想用计划任务，在项目根目录运行 `.\start-service.ps1`。它会在前台启动同一个服务。不要在服务已经运行时再执行一次（包括刚跑完 `install.ps1` 之后），否则会因端口被占用而失败。
+在项目根目录运行 `.\start-service.ps1`，会在前台启动同一个服务。空闲后它会自己退出。进程还在时不要再启动一次，否则会因端口被占用而失败。
 
-## 确认服务在运行
+## 使用中确认服务
 
 ```sh
 curl http://127.0.0.1:18765/health
 ```
 
-返回里带 `"ok": true` 即表示服务已启动。
+返回里带 `"ok": true` 表示服务正在运行。没有响应表示它处于空闲，没有在跑。
 
 ## 如何使用
 
-保持服务运行，让 Grok Bot 调用本地服务。没有具体主题的请求，例如今日热点，会打开发现页，并按卡片上的赞数排序，不会把这句话打进搜索框。有明确主题时才搜索，例如：
+让 Grok Bot 调用本地服务。如果没有进程在听，先启动 `src/grokbot_rednote.py --service`；空闲后它会退出。没有具体主题的请求，例如今日热点，会打开发现页，并按卡片上的赞数排序，不会把这句话打进搜索框。有明确主题时才搜索，例如：
 
 ```sh
 curl 'http://127.0.0.1:18765/search?q=关键词'

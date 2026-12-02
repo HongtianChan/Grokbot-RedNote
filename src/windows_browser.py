@@ -4,7 +4,8 @@
 
 Chrome refuses a debugging port on the everyday profile, so this uses a
 separate profile under LocalAppData\\Grokbot-RedNote. The window stays
-off-screen. It is moved on-screen only when Xiaohongshu asks for sign-in.
+off-screen during a search, then the process is quit. It is moved
+on-screen only when Xiaohongshu asks for sign-in, and that window stays.
 The DevTools client is shared. macOS launches its own hidden Chrome in
 chrome_session.py and does not use this Windows profile.
 """
@@ -14,6 +15,7 @@ import base64
 import hashlib
 import json
 import os
+import signal
 import socket
 import struct
 import subprocess
@@ -114,6 +116,34 @@ def decide_launch(port_open: bool, command_lines: list, profile: str) -> str:
             if any(needle in folded for needle in needles):
                 return "busy"
     return "launch"
+
+
+def pid_from_command_lines(lines: list, profile: str) -> int:
+    """Pid of the dedicated browser, ignoring its helper processes."""
+    if not profile:
+        return 0
+    for line in lines:
+        text = (line or "").strip()
+        if not text or profile not in text or "--type=" in text:
+            continue
+        pid_text = text.split(None, 1)[0]
+        if pid_text.isdigit():
+            return int(pid_text)
+    return 0
+
+
+def terminate_pid(pid: int) -> None:
+    if pid <= 0:
+        return
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        pass
+
+
+def should_quit_search_browser(data: dict) -> bool:
+    """A sign-in window stays. Every other search quits its browser."""
+    return not bool(data.get("loginWall"))
 
 
 def launch_args(exe: str, profile: str) -> list[str]:
@@ -374,6 +404,7 @@ class LiveConnector:
 
     def __init__(self) -> None:
         self.target_id = ""
+        self.profile = ""
         self._ws: Optional[WsClient] = None
 
     def connect(self) -> CdpPage:
@@ -404,9 +435,18 @@ class LiveConnector:
         self.target_id = ""
         self._save_target("")
 
+    def quit_browser(self) -> None:
+        """Close the page, then quit only the dedicated browser process."""
+        self.close()
+        profile = self.profile
+        if not profile or sys.platform != "win32":
+            return
+        terminate_pid(pid_from_command_lines(_windows_pid_command_lines(), profile))
+
     def _ensure_browser(self) -> None:
         kind, exe = _resolve_browser()
         profile = browser_profile_dir(kind, current_state_dir())
+        self.profile = str(profile)
         decision = decide_launch(
             _port_is_open(),
             _profile_command_lines(),
@@ -545,6 +585,26 @@ def _profile_command_lines() -> list[str]:
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
+def _windows_pid_command_lines() -> list[str]:
+    script = (
+        "Get-CimInstance Win32_Process | "
+        "Where-Object { $_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe' } | "
+        "ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"
+    )
+    try:
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True,
+            text=True,
+            timeout=8,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if result.returncode != 0:
+        return []
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
 def wait_until_ready(page: Any, timeout: float, extra_settle: float, sleep: Any) -> None:
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -642,12 +702,26 @@ class WindowsChromeSession:
         self.connector = connector if connector is not None else LiveConnector()
         self._sleep = sleep or time.sleep
 
-    def close_window(self) -> None:
+    def quit_browser(self) -> None:
         try:
+            quitter = getattr(self.connector, "quit_browser", None)
+            if quitter is not None:
+                quitter()
+                return
             self.connector.close()
         except Exception:
             pass
 
+    def close_window(self) -> None:
+        self.quit_browser()
+
     def search(self, keyword: str, sort: Optional[str] = None) -> dict:
         page = self.connector.connect()
-        return run_page_search(page, keyword, sort, self._sleep, place_browser_window)
+        try:
+            data = run_page_search(page, keyword, sort, self._sleep, place_browser_window)
+        except Exception:
+            self.quit_browser()
+            raise
+        if should_quit_search_browser(data):
+            self.quit_browser()
+        return data

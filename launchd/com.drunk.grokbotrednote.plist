@@ -13,9 +13,9 @@
   <key>WorkingDirectory</key>
   <string>PROJECT_DIR</string>
   <key>RunAtLoad</key>
-  <true/>
+  <false/>
   <key>KeepAlive</key>
-  <true/>
+  <false/>
   <key>StandardOutPath</key>
   <string>/tmp/grokbot-rednote-service.log</string>
   <key>StandardErrorPath</key>
