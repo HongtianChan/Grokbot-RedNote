@@ -378,7 +378,14 @@ function escapeHtml(value) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#x27;");
+}
+
+function safeUrl(value) {
+  const text = String(value || "").trim();
+  if (!/^https?:\/\//i.test(text)) return "";
+  return escapeHtml(text);
 }
 
 function noteItem(note) {
@@ -388,7 +395,7 @@ function noteItem(note) {
   const group = String((note && note.group) || "").trim();
   const likes = formatLikes(likeCount(note));
   const meta = [author, likes, group].filter(Boolean).join(" · ");
-  const href = url ? escapeHtml(url) : "";
+  const href = url ? safeUrl(url) : "";
   const inner = `<span class="note-title">${escapeHtml(title)}</span><span class="note-meta">${escapeHtml(meta)}</span>`;
   if (href) {
     return `<li><a href="${href}" rel="noopener noreferrer">${inner}</a></li>`;
