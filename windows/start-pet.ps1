@@ -76,11 +76,13 @@ try {
   Copy-SdkFile $loaderSrc "WebView2Loader.dll" | Out-Null
 
   $cs = Join-Path $PSScriptRoot "PetHost.cs"
+  $manifest = Join-Path $PSScriptRoot "pet.manifest"
   $exe = Join-Path $hostDir "GrokbotRedNotePet.exe"
   $needBuild = -not (Test-Path $exe)
   if (-not $needBuild) {
     $exeTime = (Get-Item $exe).LastWriteTimeUtc
     if ((Get-Item $cs).LastWriteTimeUtc -gt $exeTime) { $needBuild = $true }
+    if ((Get-Item $manifest).LastWriteTimeUtc -gt $exeTime) { $needBuild = $true }
   }
   if ($needBuild) {
     $cscArgs = @(
@@ -89,6 +91,7 @@ try {
       ("/platform:" + $compiler.Platform),
       "/optimize+",
       ('/out:"' + $exe + '"'),
+      ('/win32manifest:"' + $manifest + '"'),
       "/reference:System.Windows.Forms.dll",
       "/reference:System.Drawing.dll",
       ('/reference:"' + $coreDll + '"'),

@@ -1,5 +1,6 @@
 import Cocoa
 import Foundation
+import QuartzCore
 import WebKit
 
 let serviceHost = "127.0.0.1"
@@ -26,6 +27,14 @@ let projectDir = resolveProjectDir()
 /// keeps buttons, links, and scroll lists clickable.
 final class DraggableWebView: WKWebView {
     override var mouseDownCanMoveWindow: Bool { true }
+
+    // A borderless window otherwise spends the first click only becoming key.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+final class PetWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -36,13 +45,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var pollTimer: Timer?
     var lastSignature = ""
     var pageReady = false
+    var glass: NSVisualEffectView?
+    var thoughtOpen = false
+    let cardOrigin = NSPoint(x: 218, y: 10)
+    let cardSize = NSSize(width: 228, height: 332)
+    let closedSize = NSSize(width: 220, height: 250)
+    let openSize = NSSize(width: 446, height: 350)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         startServiceIfNeeded()
         buildWindow()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        watchClose()
         startPolling()
+    }
+
+    private func watchClose() {
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .rightMouseDown]) { [weak self] event in
+            guard let self, event.window == self.window else { return event }
+            if event.type == .rightMouseDown {
+                let menu = NSMenu()
+                let close = NSMenuItem(title: "关闭", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+                close.target = NSApp
+                menu.addItem(close)
+                NSMenu.popUpContextMenu(menu, with: event, for: self.window.contentView!)
+                return nil
+            }
+            if event.keyCode == 53 {
+                if self.thoughtOpen {
+                    self.webView.evaluateJavaScript("window.setThoughtOpen && window.setThoughtOpen(false)", completionHandler: nil)
+                    return nil
+                }
+                NSApp.terminate(nil)
+                return nil
+            }
+            return event
+        }
+    }
+
+    // The page expands the thought card on the right. The window grows with
+    // it, and the glass sits behind that rounded rectangle only.
+    func setThoughtOpen(_ open: Bool) {
+        if open == thoughtOpen { return }
+        thoughtOpen = open
+        let target = open ? openSize : closedSize
+        var frame = window.frame
+        frame.size = target
+        let screen = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
+        if let screen {
+            if frame.maxX > screen.maxX { frame.origin.x -= frame.maxX - screen.maxX }
+            if frame.minX < screen.minX { frame.origin.x = screen.minX }
+        }
+        let glassFrame = open
+            ? NSRect(origin: cardOrigin, size: cardSize)
+            : NSRect(x: cardOrigin.x, y: cardOrigin.y, width: 0, height: cardSize.height)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.42
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+            window.animator().setFrame(frame, display: true)
+            glass?.animator().frame = glassFrame
+            glass?.animator().alphaValue = open ? 1 : 0
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -68,61 +132,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func buildWindow() {
-        let rect = NSRect(x: 0, y: 0, width: 520, height: 520)
-        window = NSWindow(
+        let size = closedSize
+        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let rect = NSRect(
+            x: screen.maxX - size.width - 28,
+            y: screen.minY + 28,
+            width: size.width,
+            height: size.height
+        )
+        window = PetWindow(
             contentRect: rect,
-            styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+            styleMask: [.borderless],
             backing: .buffered,
             defer: false
         )
         window.title = "Grokbot-RedNote"
         window.delegate = self
-        window.center()
-        window.setFrameAutosaveName("GrokbotRedNoteAvatarSquare")
-        window.appearance = NSAppearance(named: .darkAqua)
-        window.titlebarAppearsTransparent = true
-        window.titlebarSeparatorStyle = .none
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.hasShadow = true
-        // WKWebView covers the window; CSS -webkit-app-region: drag on the
-        // page, plus this flag, lets the user drag from non-control areas.
+        window.hasShadow = false
+        window.level = .floating
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.isMovableByWindowBackground = true
-        // Fixed 520x520 square companion window; keep the saved position only.
-        // New autosave name so an old 400x680 / 542x784 frame cannot come back.
-        let fixedSize = NSSize(width: 520, height: 520)
+        window.hidesOnDeactivate = false
+        window.setFrameAutosaveName("GrokbotRedNotePet")
         var frame = window.frame
-        frame.size = fixedSize
+        frame.size = size
+        // Leave room on the right so opening the card does not slide the character.
+        if let screen = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame {
+            let overflow = frame.minX + openSize.width - screen.maxX
+            if overflow > 0 { frame.origin.x -= overflow }
+            if frame.minX < screen.minX { frame.origin.x = screen.minX }
+            if frame.maxY > screen.maxY { frame.origin.y -= frame.maxY - screen.maxY }
+            if frame.minY < screen.minY { frame.origin.y = screen.minY }
+        }
         window.setFrame(frame, display: false)
-        window.minSize = fixedSize
-        window.maxSize = fixedSize
 
-        let container = NSView(frame: rect)
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
         container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor.clear.cgColor
         container.autoresizingMask = [.width, .height]
 
-        let effect = NSVisualEffectView(frame: rect)
-        effect.autoresizingMask = [.width, .height]
-        effect.material = .fullScreenUI
-        effect.blendingMode = .behindWindow
-        effect.state = .active
-        effect.isEmphasized = true
-        container.addSubview(effect)
+        let plate = NSVisualEffectView(frame: NSRect(x: cardOrigin.x, y: cardOrigin.y, width: 0, height: cardSize.height))
+        plate.material = .hudWindow
+        plate.blendingMode = .behindWindow
+        plate.state = .active
+        plate.wantsLayer = true
+        plate.layer?.cornerRadius = 22
+        plate.layer?.masksToBounds = true
+        plate.alphaValue = 0
+        glass = plate
+        container.addSubview(plate)
 
-        let dim = NSView(frame: rect)
-        dim.autoresizingMask = [.width, .height]
-        dim.wantsLayer = true
-        dim.layer?.backgroundColor = NSColor(srgbRed: 0x30 / 255, green: 0x31 / 255, blue: 0x33 / 255, alpha: 0.55).cgColor
-        container.addSubview(dim)
-
+        let content = WKUserContentController()
+        content.add(self, name: "pet")
         let config = WKWebViewConfiguration()
-        config.preferences.setValue(true, forKey: "developerExtrasEnabled")
-        webView = DraggableWebView(frame: rect, configuration: config)
+        config.userContentController = content
+        webView = DraggableWebView(frame: container.bounds, configuration: config)
         webView.autoresizingMask = [.width, .height]
         webView.setValue(false, forKey: "drawsBackground")
-        if #available(macOS 12.0, *) {
-            webView.underPageBackgroundColor = .clear
-        }
+        webView.underPageBackgroundColor = .clear
         webView.navigationDelegate = self
         container.addSubview(webView)
 
@@ -131,7 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func loadScene(attemptsLeft: Int = 40) {
-        if isServiceUp(), let url = URL(string: "http://\(serviceHost):\(servicePort)/avatar/scene.html") {
+        if isServiceUp(), let url = URL(string: "http://\(serviceHost):\(servicePort)/avatar/scene.html?pet=1") {
             webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8))
             return
         }
@@ -274,6 +343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
 extension AppDelegate: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView == self.webView else { return }
         pageReady = true
         lastSignature = ""
         applyStatus(["busy": false, "searching": false, "activity": NSNull(), "keyword": ""], force: true)
@@ -295,6 +365,18 @@ extension AppDelegate: WKNavigationDelegate {
             return
         }
         decisionHandler(.allow)
+    }
+}
+
+extension AppDelegate: WKScriptMessageHandler {
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "pet", let body = message.body as? String else { return }
+        let open = body == "open"
+        if Thread.isMainThread {
+            setThoughtOpen(open)
+        } else {
+            DispatchQueue.main.async { self.setThoughtOpen(open) }
+        }
     }
 }
 

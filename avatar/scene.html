@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="color-scheme" content="light dark">
   <title>Grokbot-RedNote</title>
+  <script>
+    if (location.search.indexOf("pet=1") !== -1) document.documentElement.classList.add("pet");
+  </script>
   <style>
     html, body {
       margin: 0;
@@ -150,10 +153,40 @@
       transform: translateY(0) rotate(0deg);
     }
     #hat svg { display: block; width: 100%; height: auto; }
+    html.pet #world { padding: 8px 0 10px; }
+    html.pet #mid {
+      position: relative;
+      justify-content: flex-start;
+      align-items: flex-end;
+    }
+    html.pet #center {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      width: 220px;
+      flex: none;
+    }
+    html.pet #thought { margin-left: 196px; }
+    html.pet #mid.chat #thought {
+      flex-basis: 250px;
+      width: 250px;
+      max-width: 250px;
+    }
+    html.pet .thought-link {
+      width: 22px;
+      flex-basis: 22px;
+      gap: 6px;
+    }
+    html.pet .pip-sm { width: 6px; height: 6px; margin-left: 1px; }
+    html.pet .pip-md { width: 10px; height: 10px; margin-left: 8px; }
+    html.pet .thought-card {
+      background: transparent;
+      border-color: rgba(244, 244, 245, 0.22);
+    }
     .lang-toggle {
       position: absolute;
-      right: 14px;
-      bottom: 12px;
+      right: 12px;
+      bottom: 8px;
       z-index: 6;
       appearance: none;
       border: 0;
@@ -170,7 +203,7 @@
       -webkit-app-region: no-drag;
       transition: opacity 0.28s ease, color 0.15s ease;
     }
-    #mid.chat ~ .lang-toggle {
+    .thought-card .lang-toggle {
       opacity: 1;
       pointer-events: auto;
     }
@@ -305,13 +338,14 @@
     .pip-sm { width: 7px; height: 7px; margin-left: 4px; }
     .pip-md { width: 13px; height: 13px; margin-left: 14px; }
     .thought-card {
+      position: relative;
       width: 228px;
       height: 332px;
       flex: 0 0 228px;
       display: flex;
       flex-direction: column;
       box-sizing: border-box;
-      padding: 12px 12px 10px;
+      padding: 12px 12px 28px;
       border-radius: 22px;
       background: rgba(244, 244, 245, 0.1);
       border: 1px solid rgba(244, 244, 245, 0.16);
@@ -473,10 +507,10 @@
             <p id="records-status" hidden></p>
             <ol id="records-list"></ol>
           </div>
+          <button type="button" id="lang-toggle" class="lang-toggle" aria-hidden="true">Switch to Chinese?</button>
         </div>
       </aside>
     </div>
-    <button type="button" id="lang-toggle" class="lang-toggle" aria-hidden="true">Switch to Chinese?</button>
   </div>
   <div id="live"></div>
   <div id="stage"></div>

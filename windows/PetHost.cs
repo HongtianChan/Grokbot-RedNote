@@ -14,8 +14,10 @@ using Microsoft.Web.WebView2.WinForms;
 
 // Borderless WebView2 pet. C# 5, so the .NET Framework csc.exe can build it.
 // Transparent pixels use the form color key. That color key makes the whole
-// layered window miss hit testing, so clicks land on the window behind the
-// pet. A low-level mouse hook catches clicks on the character instead.
+// layered window miss hit testing, so a real click lands behind the pet.
+// A low-level hook sees that click and starts a system caption drag, the
+// same move Windows uses for a title bar. Setting Location by hand does not
+// keep the WebView2 character with a color-key window.
 sealed class PetForm : Form
 {
     const int WH_MOUSE_LL = 14;
@@ -24,6 +26,10 @@ sealed class PetForm : Form
     const int WM_LBUTTONUP = 0x0202;
     const int WM_RBUTTONDOWN = 0x0204;
     const int WM_RBUTTONUP = 0x0205;
+    const int WM_NCLBUTTONDOWN = 0x00A1;
+    const int WM_APP_DRAG = 0x8001;
+    const int HTCAPTION = 2;
+    const int VK_LBUTTON = 0x01;
     const int WS_EX_TOOLWINDOW = 0x80;
     const string ServiceOrigin = "http://127.0.0.1:18765/";
 
@@ -38,24 +44,14 @@ sealed class PetForm : Form
     bool startedService;
     bool pageReady;
     volatile bool closing;
+    volatile bool dragActive;
     readonly object stateGate = new object();
-    bool captureGesture;
-    bool dragMoved;
-    bool movePending;
-    bool wantHop;
+    int dragSerial;
+    int dragQueuedTick;
     bool wantMenu;
     bool wantCloseMenu;
-    bool wantResults;
     bool wantHideResults;
     bool menuOpen;
-    int cursorX;
-    int cursorY;
-    int originX;
-    int originY;
-    int formX;
-    int formY;
-    int pendingX;
-    int pendingY;
     int menuLeft;
     int menuTop;
     int menuRight;
@@ -67,6 +63,7 @@ sealed class PetForm : Form
     int hitBottom;
     int menuStamp;
     int escapeStamp;
+    IntPtr petHwnd;
     LowLevelMouseProc mouseProc;
     IntPtr mouseHook;
     Thread hookThread;
@@ -88,6 +85,24 @@ sealed class PetForm : Form
 
     [DllImport("user32.dll")]
     static extern bool ShowWindow(IntPtr hWnd, int command);
+
+    [DllImport("user32.dll")]
+    static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
+
+    [DllImport("user32.dll")]
+    static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll")]
+    static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
+
+    [DllImport("user32.dll")]
+    static extern bool PhysicalToLogicalPoint(IntPtr hwnd, ref NativePoint point);
 
     delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -128,6 +143,22 @@ sealed class PetForm : Form
         public uint Time;
         public int X;
         public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativePoint
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -229,16 +260,28 @@ sealed class PetForm : Form
         LocationChanged += delegate
         {
             UpdateHitRect();
+            NotifyController();
             SavePosition();
             StickResults();
         };
         SizeChanged += delegate { UpdateHitRect(); };
         Load += delegate
         {
+            petHwnd = Handle;
             UpdateHitRect();
             InstallMouseHook();
             InitBrowser();
         };
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_APP_DRAG)
+        {
+            QueueSystemDrag(true);
+            return;
+        }
+        base.WndProc(ref m);
     }
 
     protected override CreateParams CreateParams
@@ -340,7 +383,7 @@ sealed class PetForm : Form
         {
             return;
         }
-        if (message == "drag") ArmDrag();
+        if (message == "drag") QueueSystemDrag(false);
         else if (message == "menu") ShowMenu();
         else if (message == "close") HandleEscape();
     }
@@ -397,8 +440,21 @@ sealed class PetForm : Form
         if (nCode < 0 || closing) return CallNextHookEx(mouseHook, nCode, wParam, lParam);
         int msg = wParam.ToInt32();
         MouseHookInfo info = (MouseHookInfo)Marshal.PtrToStructure(lParam, typeof(MouseHookInfo));
+        int x = info.X;
+        int y = info.Y;
+        IntPtr hwnd = petHwnd;
+        if (hwnd != IntPtr.Zero)
+        {
+            NativePoint logical;
+            logical.X = x;
+            logical.Y = y;
+            if (PhysicalToLogicalPoint(hwnd, ref logical))
+            {
+                x = logical.X;
+                y = logical.Y;
+            }
+        }
         bool open;
-        bool gesture;
         int left;
         int top;
         int right;
@@ -415,7 +471,6 @@ sealed class PetForm : Form
         lock (stateGate)
         {
             open = menuOpen;
-            gesture = captureGesture;
             left = hitLeft;
             top = hitTop;
             right = hitRight;
@@ -432,148 +487,197 @@ sealed class PetForm : Form
         }
         if (open)
         {
-            bool insideMenu = info.X >= ml && info.X < mr && info.Y >= mt && info.Y < mb;
+            bool insideMenu = x >= ml && x < mr && y >= mt && y < mb;
             if (!insideMenu && (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN))
             {
                 lock (stateGate) { wantCloseMenu = true; }
             }
             return CallNextHookEx(mouseHook, nCode, wParam, lParam);
         }
-        bool inside = info.X >= left && info.X < right && info.Y >= top && info.Y < bottom;
-        bool insideResults = shown && info.X >= rl && info.X < rr && info.Y >= rt && info.Y < rb;
+        bool inside = x >= left && x < right && y >= top && y < bottom;
+        bool insideResults = shown && x >= rl && x < rr && y >= rt && y < rb;
         if (shown && msg == WM_LBUTTONDOWN && !inside && !insideResults)
         {
             lock (stateGate) { wantHideResults = true; }
         }
-        if (msg == WM_LBUTTONDOWN && inside)
+        if (msg == WM_LBUTTONDOWN && inside && !insideResults)
         {
-            lock (stateGate)
-            {
-                captureGesture = true;
-                dragMoved = false;
-                movePending = false;
-                cursorX = info.X;
-                cursorY = info.Y;
-                originX = formX;
-                originY = formY;
-                wantHop = true;
-            }
+            if (!dragActive && hwnd != IntPtr.Zero)
+                PostMessage(hwnd, WM_APP_DRAG, IntPtr.Zero, IntPtr.Zero);
             return (IntPtr)1;
         }
-        if (gesture && (msg == WM_MOUSEMOVE || msg == WM_LBUTTONUP))
-        {
-            lock (stateGate)
-            {
-                if (captureGesture)
-                {
-                    if (msg == WM_LBUTTONUP)
-                    {
-                        if (!dragMoved) wantResults = true;
-                        captureGesture = false;
-                    }
-                    else
-                    {
-                        int dx = info.X - cursorX;
-                        int dy = info.Y - cursorY;
-                        int adx = dx < 0 ? -dx : dx;
-                        int ady = dy < 0 ? -dy : dy;
-                        if (dragMoved || movePending || adx >= 4 || ady >= 4)
-                        {
-                            dragMoved = true;
-                            pendingX = originX + dx;
-                            pendingY = originY + dy;
-                            movePending = true;
-                        }
-                    }
-                }
-            }
-            return (IntPtr)1;
-        }
-        if (msg == WM_RBUTTONDOWN && inside)
+        if (msg == WM_RBUTTONDOWN && inside && !insideResults)
         {
             lock (stateGate) { wantMenu = true; }
             return (IntPtr)1;
         }
-        if (msg == WM_RBUTTONUP && inside) return (IntPtr)1;
+        if (msg == WM_RBUTTONUP && inside && !insideResults) return (IntPtr)1;
         return CallNextHookEx(mouseHook, nCode, wParam, lParam);
+    }
+
+    void QueueSystemDrag(bool hop)
+    {
+        if (closing || IsDisposed || !IsHandleCreated || dragActive) return;
+        int now = Environment.TickCount;
+        int sinceQueue = unchecked(now - dragQueuedTick);
+        if (!hop && sinceQueue >= 0 && sinceQueue < 400) return;
+        dragQueuedTick = now;
+        int serial = Interlocked.Increment(ref dragSerial);
+        if (InvokeRequired)
+        {
+            BeginInvoke(new MethodInvoker(delegate { RunSystemDrag(serial, hop); }));
+            return;
+        }
+        RunSystemDrag(serial, hop);
+    }
+
+    // WM_NCLBUTTONDOWN enters Windows' own move loop, so the character follows
+    // the cursor. A swallowed click never reaches that loop's button state;
+    // if the button is still down when the call returns, follow Cursor, which
+    // is in the same coordinate space as Location.
+    void RunSystemDrag(int serial, bool hop)
+    {
+        if (serial != dragSerial || dragActive || closing || IsDisposed) return;
+        dragActive = true;
+        try
+        {
+            if (hop) PlayHop();
+            Point origin = Location;
+            Point start = Cursor.Position;
+            if (ButtonDown())
+            {
+                ReleaseCapture();
+                SendMessage(Handle, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+                if (ButtonDown()) TrackDrag(origin, start);
+            }
+            Point end = Cursor.Position;
+            int dx = end.X - start.X;
+            int dy = end.Y - start.Y;
+            if (dx < 0) dx = -dx;
+            if (dy < 0) dy = -dy;
+            if (dx < 4 && dy < 4)
+            {
+                if (Location.X != origin.X || Location.Y != origin.Y) MoveTo(origin.X, origin.Y);
+                ToggleResults();
+            }
+            else SyncFromWindow();
+        }
+        finally
+        {
+            dragActive = false;
+        }
+    }
+
+    void SyncFromWindow()
+    {
+        if (!IsHandleCreated) return;
+        NativeRect rect;
+        if (!GetWindowRect(Handle, out rect)) return;
+        if (Location.X != rect.Left || Location.Y != rect.Top)
+            Location = new Point(rect.Left, rect.Top);
+        else
+            NotifyController();
+        UpdateHitRect();
+    }
+
+    void TrackDrag(Point origin, Point start)
+    {
+        Log("caption drag did not take the button; tracking the cursor");
+        while (!closing && !IsDisposed && ButtonDown())
+        {
+            Point now = Cursor.Position;
+            MoveTo(origin.X + (now.X - start.X), origin.Y + (now.Y - start.Y));
+            Application.DoEvents();
+            Thread.Sleep(8);
+        }
+    }
+
+    static bool ButtonDown()
+    {
+        return (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
     }
 
     void UpdateHitRect()
     {
         if (!IsHandleCreated) return;
-        Rectangle bounds = Bounds;
+        NativeRect rect;
+        if (!GetWindowRect(Handle, out rect)) return;
         lock (stateGate)
         {
-            formX = bounds.Left;
-            formY = bounds.Top;
-            hitLeft = bounds.Left;
-            hitTop = bounds.Top;
-            hitRight = bounds.Right;
-            hitBottom = bounds.Bottom;
+            hitLeft = rect.Left;
+            hitTop = rect.Top;
+            hitRight = rect.Right;
+            hitBottom = rect.Bottom;
         }
     }
 
     void OnDragTick(object sender, EventArgs e)
     {
-        bool hop;
         bool show;
         bool close;
-        bool moved;
-        bool toggle;
         bool hideResults;
-        bool stillDown;
-        int x;
-        int y;
         lock (stateGate)
         {
-            hop = wantHop;
-            wantHop = false;
             show = wantMenu;
             wantMenu = false;
             close = wantCloseMenu;
             wantCloseMenu = false;
-            toggle = wantResults;
-            wantResults = false;
             hideResults = wantHideResults;
             wantHideResults = false;
-            moved = movePending;
-            movePending = false;
-            x = pendingX;
-            y = pendingY;
-            stillDown = captureGesture;
         }
         if (close) CloseMenu();
-        if (hop) PlayHop();
         if (show) ShowMenu();
-        if (toggle) ToggleResults();
         else if (hideResults) HideResults();
-        if (!moved) return;
-        MoveTo(x, y);
-        if (!stillDown) SavePosition();
     }
 
-    // WinForms raises LocationChanged before SetWindowPos. WebView2's own
-    // handler therefore tells the browser the old position, and a color-key
-    // window never gets a second notice, so the red character stays put.
     void MoveTo(int x, int y)
     {
+        if (Location.X == x && Location.Y == y)
+        {
+            NotifyController();
+            return;
+        }
         Location = new Point(x, y);
-        if (webController != null) webController.NotifyParentWindowPositionChanged();
     }
 
     void AttachController()
     {
-        FieldInfo field = typeof(WebView2).GetField(
-            "_coreWebView2Controller",
-            BindingFlags.Instance | BindingFlags.NonPublic);
-        if (field == null)
-        {
-            Log("WebView2 controller field is missing; drags may not follow the cursor.");
-            return;
-        }
-        webController = field.GetValue(webView) as CoreWebView2Controller;
+        webController = FindController(webView);
         if (webController == null)
-            Log("WebView2 controller was not created; drags may not follow the cursor.");
+            Log("WebView2 controller was not found; the pet may not follow the cursor.");
+    }
+
+    static CoreWebView2Controller FindController(WebView2 view)
+    {
+        Type type = view.GetType();
+        while (type != null)
+        {
+            FieldInfo[] fields = type.GetFields(
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            for (int i = 0; i < fields.Length; i++)
+            {
+                FieldInfo field = fields[i];
+                if (!typeof(CoreWebView2Controller).IsAssignableFrom(field.FieldType)) continue;
+                CoreWebView2Controller found = field.GetValue(view) as CoreWebView2Controller;
+                if (found != null) return found;
+            }
+            type = type.BaseType;
+        }
+        return null;
+    }
+
+    void NotifyController()
+    {
+        if (webController == null) return;
+        try
+        {
+            webController.NotifyParentWindowPositionChanged();
+        }
+        catch (Exception ex)
+        {
+            Log("notify position: " + ex.Message);
+            webController = null;
+        }
     }
 
     // A click that does not drag opens the results list. The pet window is
@@ -622,12 +726,17 @@ sealed class PetForm : Form
                 resultsShown = false;
                 return;
             }
-            Rectangle bounds = resultsPanel.Bounds;
+            NativeRect rect;
+            if (!resultsPanel.IsHandleCreated || !GetWindowRect(resultsPanel.Handle, out rect))
+            {
+                resultsShown = false;
+                return;
+            }
             resultsShown = true;
-            resultsLeft = bounds.Left;
-            resultsTop = bounds.Top;
-            resultsRight = bounds.Right;
-            resultsBottom = bounds.Bottom;
+            resultsLeft = rect.Left;
+            resultsTop = rect.Top;
+            resultsRight = rect.Right;
+            resultsBottom = rect.Bottom;
         }
     }
 
@@ -774,11 +883,6 @@ sealed class PetForm : Form
         }
     }
 
-    void ArmDrag()
-    {
-        PlayHop();
-    }
-
     void CloseMenu()
     {
         if (menu != null && menu.Visible) menu.Close();
@@ -809,6 +913,7 @@ sealed class PetForm : Form
         {
             pageReady = true;
             UpdateHitRect();
+            NotifyController();
             return;
         }
         Log("navigation failed: " + e.WebErrorStatus);
@@ -933,7 +1038,7 @@ sealed class PetForm : Form
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         closing = true;
-        captureGesture = false;
+        dragActive = false;
         if (resultsPanel != null) resultsPanel.Close();
         if (dragTimer != null) dragTimer.Stop();
         RemoveMouseHook();

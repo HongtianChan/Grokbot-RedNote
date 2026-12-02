@@ -514,7 +514,11 @@ function setChatOpen(open) {
   }
   const langButton = document.getElementById("lang-toggle");
   if (langButton) langButton.setAttribute("aria-hidden", open ? "false" : "true");
+  const handlers = window.webkit && window.webkit.messageHandlers;
+  if (handlers && handlers.pet) handlers.pet.postMessage(open ? "open" : "close");
 }
+
+window.setThoughtOpen = setChatOpen;
 
 function playBotHop() {
   if (!actorSlot) return;
