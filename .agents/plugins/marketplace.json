@@ -1,0 +1,20 @@
+{
+  "name": "grokbot-rednote",
+  "interface": {
+    "displayName": "Grokbot-RedNote"
+  },
+  "plugins": [
+    {
+      "name": "grokbot-rednote",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

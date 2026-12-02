@@ -131,6 +131,16 @@ curl 'http://127.0.0.1:18765/search?q=keyword&sort=comprehensive'
 
 On success, it returns note titles and links. You can also give Grok Bot the repository link and ask it to set this up and call the API for you.
 
+## Codex
+
+Codex on this same computer uses this repository. The manifest is `.codex-plugin/plugin.json`, and the skill stays in `skills/`. From the repository root:
+
+```sh
+codex plugin marketplace add .
+```
+
+Install Grokbot-RedNote from that marketplace in Codex. Search still goes to `http://127.0.0.1:18765` on this computer. The ChatGPT website cannot reach that service.
+
 ## Daily search limit
 
 Running from this repository allows 10 searches per day, resetting at local midnight.

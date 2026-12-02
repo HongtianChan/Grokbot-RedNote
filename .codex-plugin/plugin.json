@@ -1,0 +1,34 @@
+{
+  "name": "grokbot-rednote",
+  "version": "0.1.0",
+  "description": "One screen of Xiaohongshu notes on this computer. Defaults to the discover feed, ranked by likes. Uses search only for a named subject.",
+  "author": {
+    "name": "Hongtian Chan",
+    "url": "https://chenhongtian.com/"
+  },
+  "homepage": "https://github.com/HongtianChan/Grokbot-RedNote",
+  "repository": "https://github.com/HongtianChan/Grokbot-RedNote",
+  "license": "MIT",
+  "keywords": [
+    "xiaohongshu",
+    "rednote",
+    "codex"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Grokbot-RedNote",
+    "shortDescription": "One screen of Xiaohongshu notes on this computer.",
+    "longDescription": "On this computer, open Xiaohongshu in the plugin's own browser and bring back one screen of titles and links. The discover feed is the default. A named subject uses search, ranked by likes.",
+    "developerName": "Hongtian Chan",
+    "category": "Productivity",
+    "capabilities": ["Read"],
+    "websiteURL": "https://github.com/HongtianChan/Grokbot-RedNote",
+    "defaultPrompt": [
+      "看看小红书上的今日热点",
+      "搜小红书：一个人在家自拍补光"
+    ],
+    "brandColor": "#E5050F",
+    "composerIcon": "./assets/happy.png",
+    "logo": "./assets/happy.png"
+  }
+}

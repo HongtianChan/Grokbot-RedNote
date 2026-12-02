@@ -131,6 +131,16 @@ curl 'http://127.0.0.1:18765/search?q=关键词&sort=comprehensive'
 
 成功时会返回笔记的标题和链接。也可以把仓库链接交给 Grok Bot，让它帮你配置并调用。
 
+## Codex
+
+装在同一台电脑上的 Codex 用这一份仓库。清单在 `.codex-plugin/plugin.json`，技能仍是 `skills/`。在仓库根目录执行：
+
+```sh
+codex plugin marketplace add .
+```
+
+然后在 Codex 里从该市场安装 Grokbot-RedNote。搜索还是这台电脑上的 `http://127.0.0.1:18765`。ChatGPT 网页版访问不到这个服务。
+
 ## 每日搜索次数
 
 从本仓库运行时，默认每天可搜索 10 次，在当地时间零点重置。
