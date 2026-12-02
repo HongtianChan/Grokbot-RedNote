@@ -81,6 +81,24 @@ git clone https://github.com/HongtianChan/Grokbot-RedNote.git
 cd Grokbot-RedNote
 ```
 
+When the link drops, do not retry `git clone`. A stopped clone has no `install.sh`. Download this one zip instead. It resumes after a drop, and an unfinished directory is replaced only after the zip checks out. A directory that already has `install.sh` is left in place.
+
+```sh
+curl -fL --connect-timeout 20 --retry 5 --retry-delay 2 -C - \
+  -o "$HOME/grokbot-rednote-main.zip" \
+  https://github.com/HongtianChan/Grokbot-RedNote/archive/refs/heads/main.zip
+unzip -t "$HOME/grokbot-rednote-main.zip"
+rm -rf /tmp/grokbot-rednote-src
+unzip -q "$HOME/grokbot-rednote-main.zip" -d /tmp/grokbot-rednote-src
+if [ ! -f "$HOME/Grokbot-RedNote/install.sh" ]; then
+  rm -rf "$HOME/Grokbot-RedNote"
+  mv /tmp/grokbot-rednote-src/Grokbot-RedNote-main "$HOME/Grokbot-RedNote"
+fi
+cd "$HOME/Grokbot-RedNote" && ./install.sh
+```
+
+From a checkout you already have, `./fetch.sh` does the same thing. If Grok Bot asks to run the command on this computer, allow it once. The install cannot finish until that confirmation is accepted. It can be turned off later in Grok Bot's settings.
+
 ## install.sh
 
 Run `./install.sh` from the project root. It checks Python and removes a leftover LaunchAgent if one was installed. It does not leave a service running. The service starts when the app or a search calls it, and exits about 5 minutes after the last search. Quitting Grok Bot stops it too. A sign-in window keeps it up until that window is closed, or for 15 minutes if it is left open. Its browser quits when the search finishes. A Xiaohongshu sign-in window stays on screen so it can be closed. The local service address, while it is running, is `http://127.0.0.1:18765`.

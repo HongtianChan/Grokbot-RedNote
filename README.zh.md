@@ -81,6 +81,24 @@ git clone https://github.com/HongtianChan/Grokbot-RedNote.git
 cd Grokbot-RedNote
 ```
 
+网络波动时不要反复 `git clone`。下到一半的目录没有 `install.sh`。改下这一个 zip。断了会从已经下到的部分继续，压缩包检查通过之后，才替换没下完的目录。已经有 `install.sh` 的目录不会删。
+
+```sh
+curl -fL --connect-timeout 20 --retry 5 --retry-delay 2 -C - \
+  -o "$HOME/grokbot-rednote-main.zip" \
+  https://github.com/HongtianChan/Grokbot-RedNote/archive/refs/heads/main.zip
+unzip -t "$HOME/grokbot-rednote-main.zip"
+rm -rf /tmp/grokbot-rednote-src
+unzip -q "$HOME/grokbot-rednote-main.zip" -d /tmp/grokbot-rednote-src
+if [ ! -f "$HOME/Grokbot-RedNote/install.sh" ]; then
+  rm -rf "$HOME/Grokbot-RedNote"
+  mv /tmp/grokbot-rednote-src/Grokbot-RedNote-main "$HOME/Grokbot-RedNote"
+fi
+cd "$HOME/Grokbot-RedNote" && ./install.sh
+```
+
+已经有一份仓库时，运行 `./fetch.sh` 做同样的事。Grok Bot 要在这台电脑上执行命令时，会先弹出确认。允许这一次，安装才会继续。之后可以在 Grok Bot 的设置里关掉。
+
 ## install.sh
 
 在项目根目录运行 `./install.sh`。它会检查 Python，并卸掉以前装过的 LaunchAgent。它不会把服务留在后台。打开应用或发起搜索时服务才会启动，最后一次搜索约 5 分钟后退出。退出 Grok Bot 时，这个服务也会结束。登录窗口还开着时服务会留着，直到窗口关掉；窗口放着超过 15 分钟没人登录，服务也会退出。搜索结束时会关掉它自己的浏览器。小红书要求登录时，登录窗口会留在屏幕上，可以直接关闭。服务在运行时的地址是 `http://127.0.0.1:18765`。
