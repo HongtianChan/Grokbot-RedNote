@@ -72,8 +72,20 @@ class CompanionTests(unittest.TestCase):
     def test_mac_opens_the_app_bundle(self):
         self.assertEqual(companion_open_args("darwin"), ["open", "./Grokbot-RedNote.app"])
 
-    def test_windows_has_no_mac_bundle(self):
-        self.assertIsNone(companion_open_args("win32"))
+    def test_windows_opens_the_desktop_pet(self):
+        self.assertEqual(
+            companion_open_args("win32"),
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                "./windows/start-pet.ps1",
+            ],
+        )
 
 
 class IoregParseTests(unittest.TestCase):

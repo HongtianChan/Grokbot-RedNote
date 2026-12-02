@@ -32,7 +32,7 @@ English | [中文](README.zh.md)
 </div>
 
 > [!IMPORTANT]
-> This is an **unofficial** tool, and it is open source (this takes work, tips welcome -v-). Search uses a separate Chrome or Edge profile and does not open a window on screen. On macOS the companion window opens while it searches. That browser comes on-screen only when Xiaohongshu asks you to sign in. It has no partnership or authorization with Xiaohongshu or xAI.
+> This is an **unofficial** tool, and it is open source (this takes work, tips welcome -v-). Search uses a separate Chrome or Edge profile and does not open a window on screen. On macOS the companion window opens while it searches. On Windows a borderless desktop pet opens. That browser comes on-screen only when Xiaohongshu asks you to sign in. It has no partnership or authorization with Xiaohongshu or xAI.
 
 ## What it is
 
@@ -44,7 +44,7 @@ The public repo allows 10 searches a day.
 
 On macOS, search runs on your Mac. The local service listens only on `127.0.0.1`. It starts its own Chrome or Edge profile under `~/Library/Application Support/Grokbot-RedNote` and keeps that browser hidden. Your everyday browser is not read and is not brought forward. The companion window stays in front. The query, note titles, and links are not sent to the author's server. The service log records the route only, such as `GET /search`, and leaves the query out. The daily count stays on this Mac. There is no account system.
 
-On Windows, the same service listens only on `127.0.0.1`. Current Chrome and Edge will not open a debugging port on the everyday profile, so the service starts its own Chrome or Edge profile in `%LOCALAPPDATA%\Grokbot-RedNote` and keeps that window off-screen. If Xiaohongshu asks for sign-in, the window is brought on-screen once. The everyday browser profile is not read. The query, note titles, and links are not sent to the author's server. The service log records the route only, such as `GET /search`, and leaves the query out. The daily count stays on this PC.
+On Windows, the same service listens only on `127.0.0.1`. Current Chrome and Edge will not open a debugging port on the everyday profile, so the service starts its own Chrome or Edge profile in `%LOCALAPPDATA%\Grokbot-RedNote` and keeps that window off-screen. A borderless desktop pet stays in front while that service is open. It does not read the everyday browser. If Xiaohongshu asks for sign-in, the window is brought on-screen once. The everyday browser profile is not read. The query, note titles, and links are not sent to the author's server. The service log records the route only, such as `GET /search`, and leaves the query out. The daily count stays on this PC.
 
 ## Marketplace review
 
@@ -72,6 +72,7 @@ If `/usr/bin/python3` is missing, `./install.sh` will tell you to install the ma
 - Python 3.9 or later from [python.org](https://www.python.org/downloads/windows/), with the py launcher enabled. No `pip install` needed. Windows does not include Python.
 - Google Chrome or Microsoft Edge. The service keeps its own profile. Sign in to the [Xiaohongshu website](https://www.rednote.com/) if that window comes on-screen.
 - PowerShell 5.1, which Windows 10 and Windows 11 already include.
+- The WebView2 runtime. Current Windows 11 and Edge already include it. The first search downloads the host libraries into `%LOCALAPPDATA%\Grokbot-RedNote`. No `pip install`.
 
 ## Clone
 
@@ -99,6 +100,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 It checks Python and removes a leftover logon task named `Grokbot-RedNote` if one was registered. It does not leave a service running. Start `py -3 src/grokbot_rednote.py --service` when you want a search; it exits when idle. The log is `%TEMP%\grokbot-rednote-service.log`.
 
 Searches stay off-screen. If Xiaohongshu asks for sign-in, that Chrome or Edge window comes on-screen. Later searches reuse the sign-in. Your everyday browser can stay open.
+
+A search opens a small desktop pet: no border, a transparent background, and always in front. Drag the character to move it. Right-click and choose 关闭, or press Esc, to close it and stop the service. `windows\start-pet.cmd` opens the same pet on its own. The first launch downloads the WebView2 host libraries. If the pet cannot start, install the [WebView2 runtime](https://go.microsoft.com/fwlink/p/?LinkId=2124703) and check `%TEMP%\grokbot-rednote-pet.log`.
 
 ## start-service.ps1
 

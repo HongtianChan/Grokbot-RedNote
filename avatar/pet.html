@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <title>Grokbot-RedNote</title>
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #pet {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      box-sizing: border-box;
+      padding: 8px 8px 12px;
+    }
+    #stage-area {
+      position: relative;
+      width: 188px;
+      height: 184px;
+      flex: 0 0 184px;
+      cursor: pointer;
+    }
+    #actor-slot {
+      --bot-scale: 0.84;
+      position: absolute;
+      left: 50%;
+      top: calc(200px * (var(--bot-scale) - 1));
+      width: 200px;
+      height: 200px;
+      margin-left: -100px;
+      transform: scale(var(--bot-scale));
+      transform-origin: center bottom;
+    }
+    #actor-slot.hop {
+      animation: bot-hop 0.68s linear both;
+    }
+    @keyframes bot-hop {
+      0%, 100% { transform: translateY(0) scale(var(--bot-scale)); }
+      14% { transform: translateY(7px) scale(calc(var(--bot-scale) * 1.1), calc(var(--bot-scale) * 0.82)); }
+      34% { transform: translateY(-30px) scale(calc(var(--bot-scale) * 0.88), calc(var(--bot-scale) * 1.16)); }
+      48% { transform: translateY(-32px) scale(calc(var(--bot-scale) * 0.96), calc(var(--bot-scale) * 1.06)); }
+      64% { transform: translateY(5px) scale(calc(var(--bot-scale) * 1.1), calc(var(--bot-scale) * 0.78)); }
+      78% { transform: translateY(-12px) scale(calc(var(--bot-scale) * 0.92), calc(var(--bot-scale) * 1.1)); }
+      90% { transform: translateY(2px) scale(calc(var(--bot-scale) * 1.06), calc(var(--bot-scale) * 0.92)); }
+    }
+    #actor-motion {
+      width: 100%;
+      height: 100%;
+      position: relative;
+      transform-origin: 50% 85%;
+    }
+    #actor-motion.idle-loop {
+      animation: idle-bob 4s cubic-bezier(0.618, 0.001, 0.184, 0.936) infinite;
+    }
+    #actor-motion.shake { animation: dust-shake 0.55s ease-out; }
+    #actor-motion.happy { animation: happy-bounce 0.45s ease-out; }
+    @keyframes idle-bob {
+      0%, 100% { transform: translateY(0) scale(1); }
+      40% { transform: translateY(-5px) scale(1.067); }
+    }
+    @keyframes dust-shake {
+      0%, 100% { transform: translate(0, 0) rotate(0deg); }
+      16% { transform: translate(-4px, 1px) rotate(-3deg); }
+      32% { transform: translate(5px, -1px) rotate(3deg); }
+      48% { transform: translate(-3px, 2px) rotate(-2deg); }
+      64% { transform: translate(3px, 0) rotate(2deg); }
+      80% { transform: translate(-2px, 1px) rotate(-1deg); }
+    }
+    @keyframes happy-bounce {
+      0% { transform: translateY(0); }
+      40% { transform: translateY(-8px); }
+      100% { transform: translateY(0); }
+    }
+    #avatar {
+      position: absolute;
+      inset: 0;
+      width: 200px;
+      height: 200px;
+    }
+    #status, #quota {
+      margin-top: 2px;
+      min-height: 1.2em;
+      max-width: 200px;
+      font: 12px/1.35 "Segoe UI", "Microsoft YaHei", sans-serif;
+      letter-spacing: 0.04em;
+      text-align: center;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9), 0 0 8px rgba(0, 0, 0, 0.65);
+      opacity: 0;
+      transition: opacity 0.25s ease;
+    }
+    #status { color: #f3f4f6; }
+    #quota { color: rgba(243, 244, 246, 0.78); }
+    #status.on, #quota.on { opacity: 0.96; }
+    #quota.empty { color: rgba(243, 244, 246, 0.55); }
+    #status.steady::after { display: none; content: none; animation: none; }
+    #status.on::after {
+      content: "";
+      display: inline-block;
+      width: 1.35em;
+      margin-left: 0.02em;
+      text-align: left;
+      animation: status-ellipsis 1.2s steps(4, end) infinite;
+    }
+    @keyframes status-ellipsis {
+      0% { content: ""; }
+      25% { content: "."; }
+      50% { content: ".."; }
+      75%, 100% { content: "..."; }
+    }
+    #tears {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 2;
+      opacity: 0;
+    }
+    #actor-slot.crying #tears { opacity: 1; }
+    .tear {
+      position: absolute;
+      width: 9px;
+      height: 9px;
+      background: #8fd0ff;
+      border-radius: 0 50% 50% 50%;
+      transform: rotate(45deg);
+      opacity: 0;
+    }
+    .tear-left { left: 38%; top: 46%; }
+    .tear-right { left: 56%; top: 48%; }
+    #actor-slot.crying .tear-left { animation: tear-drip 1.6s ease-in infinite; }
+    #actor-slot.crying .tear-right { animation: tear-drip 1.6s ease-in 0.7s infinite; }
+    #actor-slot.crying #actor-motion { animation: cry-bob 2.4s ease-in-out infinite; }
+    @keyframes tear-drip {
+      0% { opacity: 0; transform: rotate(45deg) translate(0, 0); }
+      18% { opacity: 0.95; }
+      100% { opacity: 0; transform: rotate(45deg) translate(8px, 26px); }
+    }
+    @keyframes cry-bob {
+      0%, 100% { transform: translateY(0) rotate(-2deg); }
+      50% { transform: translateY(3px) rotate(2deg); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #actor-slot.hop { animation: none; }
+      #actor-slot.crying #actor-motion { animation: none; }
+      #actor-slot.crying .tear {
+        animation: none;
+        opacity: 0.85;
+        transform: rotate(45deg);
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="pet">
+    <div id="stage-area" role="button" tabindex="0" aria-label="Grokbot-RedNote">
+      <div id="actor-slot">
+        <div id="actor-motion">
+          <div id="avatar"></div>
+          <div id="tears" aria-hidden="true">
+            <span class="tear tear-left"></span>
+            <span class="tear tear-right"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="quota" hidden aria-live="polite"></div>
+    <div id="status" aria-live="polite"></div>
+  </div>
+  <script type="module" src="bridge.js"></script>
+  <script type="module" src="scene.js"></script>
+  <script type="module" src="pet.js"></script>
+</body>
+</html>

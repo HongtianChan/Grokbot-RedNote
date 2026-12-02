@@ -32,7 +32,7 @@
 </div>
 
 > [!IMPORTANT]
-> 这是一个**非官方**工具，开源（干活不易求打赏-v-）。搜索使用单独的 Chrome 或 Edge 配置，屏幕上不会打开浏览器窗口。macOS 上搜索时会打开伴侣窗口。只有小红书要求登录时，那个窗口才会出现。与小红书、xAI 均无合作、授权。
+> 这是一个**非官方**工具，开源（干活不易求打赏-v-）。搜索使用单独的 Chrome 或 Edge 配置，屏幕上不会打开浏览器窗口。macOS 上搜索时会打开伴侣窗口。Windows 上会打开一只无边框桌宠。只有小红书要求登录时，那个浏览器窗口才会出现。与小红书、xAI 均无合作、授权。
 
 ## 它是什么
 
@@ -44,7 +44,7 @@ Grokbot-RedNote 是给 Grok Bot 用的插件。它在已登录账号的浏览器
 
 在 macOS 上，搜索在你这台 Mac 上完成。本机服务只监听 `127.0.0.1`。它使用 `~/Library/Application Support/Grokbot-RedNote` 里单独的 Chrome 或 Edge 配置，浏览器保持隐藏。日常使用的浏览器不会被读取，也不会被带到前面。伴侣窗口留在前面。这次搜索会发给小红书，和你自己在浏览器里搜索一样。搜索词、笔记标题和链接不会发到作者的服务器。服务日志只记路径，例如 `GET /search`，不记搜索词。每日次数记在本机。这里没有账号系统。
 
-在 Windows 上，同一个服务只监听 `127.0.0.1`。现在的 Chrome 和 Edge 不会在日常配置上打开调试端口，所以服务会使用放在 `%LOCALAPPDATA%\Grokbot-RedNote` 的单独配置，并把窗口留在屏幕外。小红书要求登录时，窗口才会出现。日常使用的浏览器配置不会被读取。搜索词、笔记标题和链接不会发到作者的服务器。服务日志只记路径，例如 `GET /search`，不记搜索词。每日次数记在这台电脑上。
+在 Windows 上，同一个服务只监听 `127.0.0.1`。现在的 Chrome 和 Edge 不会在日常配置上打开调试端口，所以服务会使用放在 `%LOCALAPPDATA%\Grokbot-RedNote` 的单独配置，并把窗口留在屏幕外。服务开着时，一只无边框桌宠会浮在桌面上。它不会读取日常使用的浏览器。小红书要求登录时，窗口才会出现。日常使用的浏览器配置不会被读取。搜索词、笔记标题和链接不会发到作者的服务器。服务日志只记路径，例如 `GET /search`，不记搜索词。每日次数记在这台电脑上。
 
 ## 商店审核
 
@@ -72,6 +72,7 @@ Grokbot-RedNote 是给 Grok Bot 用的插件。它在已登录账号的浏览器
 - 从 [python.org](https://www.python.org/downloads/windows/) 安装 Python 3.9 或更高版本，并勾选 py launcher。无需 `pip install`。Windows 不自带 Python。
 - Google Chrome 或 Microsoft Edge。服务使用单独的配置。若窗口出现在屏幕上，再登录 [小红书网页](https://www.rednote.com/)。
 - PowerShell 5.1。Windows 10 和 Windows 11 已经自带。
+- WebView2 运行库。现在的 Windows 11 和 Edge 已经带了。第一次搜索会把宿主库下载到 `%LOCALAPPDATA%\Grokbot-RedNote`。无需 `pip install`。
 
 ## 克隆
 
@@ -99,6 +100,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 它会检查 Python，并卸掉以前登记过的登录任务 `Grokbot-RedNote`。它不会把服务留在后台。需要搜索时再运行 `py -3 src/grokbot_rednote.py --service`，空闲后会自己退出。日志在 `%TEMP%\grokbot-rednote-service.log`。
 
 搜索留在屏幕外。若小红书要求登录，属于本程序的 Chrome 或 Edge 窗口会出现。之后的搜索会沿用这次登录。日常使用的浏览器可以继续开着。
+
+搜索时会打开一只小桌宠：没有边框，背景透明，一直浮在最前。拖动角色就能移动。右键选「关闭」，或按 Esc，会关掉桌宠并停掉服务。`windows\start-pet.cmd` 可以单独打开同一只桌宠。第一次启动会下载 WebView2 宿主库。如果打不开，安装 [WebView2 运行库](https://go.microsoft.com/fwlink/p/?LinkId=2124703)，并查看 `%TEMP%\grokbot-rednote-pet.log`。
 
 ## start-service.ps1
 

@@ -57,25 +57,36 @@ def current_cache_dir() -> Path:
 
 
 def companion_open_args(platform: str) -> Optional[list]:
-    """macOS companion window. Windows has no App bundle."""
+    """macOS opens the app bundle. Windows opens the borderless desktop pet."""
     if platform == "win32":
-        return None
+        return [
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+            "./windows/start-pet.ps1",
+        ]
     return ["open", "./Grokbot-RedNote.app"]
 
 
 def focus_companion(root: Path) -> None:
-    """Bring the companion window forward. No-op where there is no GUI."""
+    """Bring the companion forward. The pet script is a no-op when it is already open."""
     args = companion_open_args(sys.platform)
     if not args:
         return
+    kwargs = {
+        "cwd": str(root),
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "start_new_session": True,
+    }
+    if sys.platform == "win32":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        subprocess.Popen(
-            args,
-            cwd=str(root),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+        subprocess.Popen(args, **kwargs)
     except OSError:
         pass
 
