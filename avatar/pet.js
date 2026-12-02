@@ -44,6 +44,8 @@ function hop() {
   slot.classList.add("hop");
 }
 
+window.petHop = hop;
+
 function host() {
   if (!window.chrome || !window.chrome.webview) return null;
   return window.chrome.webview;
@@ -58,6 +60,8 @@ window.addEventListener("pointerdown", (event) => {
 
 window.addEventListener("contextmenu", (event) => {
   event.preventDefault();
+  const view = host();
+  if (view) view.postMessage("menu");
 });
 
 window.addEventListener("keydown", (event) => {

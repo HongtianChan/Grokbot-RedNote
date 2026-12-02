@@ -159,6 +159,7 @@ function clearHold() {
 }
 
 async function waitForSetAvatar() {
+  if (!document.querySelector("#avatar")) return false;
   const started = Date.now();
   while (!window.setAvatar) {
     if (Date.now() - started > 4000) return false;
