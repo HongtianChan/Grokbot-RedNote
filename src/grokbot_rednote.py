@@ -226,6 +226,7 @@ def _process_lines() -> Optional[list]:
     """Running processes as 'pid command'. None when the listing failed."""
     if sys.platform == "win32":
         script = (
+            "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
             "Get-CimInstance Win32_Process | "
             "ForEach-Object { \"$($_.ProcessId) $($_.ExecutablePath) $($_.CommandLine)\" }"
         )
@@ -237,11 +238,13 @@ def _process_lines() -> Optional[list]:
             argv,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=8,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if result.returncode != 0:
+    if result.returncode != 0 or result.stdout is None:
         return None
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 

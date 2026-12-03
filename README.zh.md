@@ -164,13 +164,9 @@ curl 'http://127.0.0.1:18765/search?q=关键词&sort=comprehensive'
 
 ## Codex
 
-装在同一台电脑上的 Codex 用这一份仓库。清单在 `.codex-plugin/plugin.json`，技能仍是 `skills/`。在仓库根目录执行：
+装在同一台电脑上的 Codex 直接读仓库里的市场 `.agents/plugins/marketplace.json`。插件清单在 `.codex-plugin/plugin.json`，技能仍是 `skills/`。用 Codex 桌面版打开这个仓库，信任该项目，再从该市场安装 Grokbot-RedNote。ChatGPT Work 不能在用户目录的 `.codex` 里创建市场目录，不要在那里登记。
 
-```sh
-codex plugin marketplace add .
-```
-
-然后在 Codex 里从该市场安装 Grokbot-RedNote。搜索还是这台电脑上的 `http://127.0.0.1:18765`。ChatGPT 网页版访问不到这个服务。
+搜索还是这台电脑上的 `http://127.0.0.1:18765`。ChatGPT 网页版访问不到这个服务。Dot 只有在 ChatGPT 桌面版被允许访问这台电脑、并且任务就跑在这台电脑上时才能调用。Dot 的云电脑是另一台机器。
 
 ## 每日搜索次数
 

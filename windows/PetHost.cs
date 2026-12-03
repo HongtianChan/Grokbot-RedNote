@@ -13,11 +13,11 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 // Borderless WebView2 pet. C# 5, so the .NET Framework csc.exe can build it.
-// Transparent pixels use the form color key. That color key makes the whole
-// layered window miss hit testing, so a real click lands behind the pet.
-// A low-level hook sees that click and starts a system caption drag, the
-// same move Windows uses for a title bar. Setting Location by hand does not
-// keep the WebView2 character with a color-key window.
+// A color-key window is click-through, including the character. Swallowing
+// that click in a hook also clears the button state a caption drag needs,
+// and moving the layered window by hand leaves the WebView2 surface behind.
+// This window is a DWM glass frame instead, so the click reaches the page
+// and a caption drag moves the character with the window.
 sealed class PetForm : Form
 {
     const int WH_MOUSE_LL = 14;
@@ -27,8 +27,8 @@ sealed class PetForm : Form
     const int WM_RBUTTONDOWN = 0x0204;
     const int WM_RBUTTONUP = 0x0205;
     const int WM_NCLBUTTONDOWN = 0x00A1;
-    const int WM_APP_DRAG = 0x8001;
     const int HTCAPTION = 2;
+    const int WS_EX_NOREDIRECTIONBITMAP = 0x00200000;
     const int VK_LBUTTON = 0x01;
     const int WS_EX_TOOLWINDOW = 0x80;
     const string ServiceOrigin = "http://127.0.0.1:18765/";
@@ -51,6 +51,7 @@ sealed class PetForm : Form
     bool wantMenu;
     bool wantCloseMenu;
     bool wantHideResults;
+    bool wantDrag;
     bool menuOpen;
     int menuLeft;
     int menuTop;
@@ -92,8 +93,8 @@ sealed class PetForm : Form
     [DllImport("user32.dll")]
     static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
 
-    [DllImport("user32.dll")]
-    static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("dwmapi.dll")]
+    static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref WindowMargins margins);
 
     [DllImport("user32.dll")]
     static extern short GetAsyncKeyState(int vKey);
@@ -158,6 +159,15 @@ sealed class PetForm : Form
         public int Left;
         public int Top;
         public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct WindowMargins
+    {
+        public int Left;
+        public int Right;
+        public int Top;
         public int Bottom;
     }
 
@@ -235,8 +245,7 @@ sealed class PetForm : Form
         ShowInTaskbar = false;
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
-        BackColor = Color.Magenta;
-        TransparencyKey = Color.Magenta;
+        BackColor = Color.Black;
         using (Graphics graphics = Graphics.FromHwnd(IntPtr.Zero))
         {
             if (graphics.DpiX > 96f) dpiScale = graphics.DpiX / 96f;
@@ -274,24 +283,35 @@ sealed class PetForm : Form
         };
     }
 
-    protected override void WndProc(ref Message m)
-    {
-        if (m.Msg == WM_APP_DRAG)
-        {
-            QueueSystemDrag(true);
-            return;
-        }
-        base.WndProc(ref m);
-    }
-
     protected override CreateParams CreateParams
     {
         get
         {
             CreateParams cp = base.CreateParams;
-            cp.ExStyle |= WS_EX_TOOLWINDOW;
+            cp.ExStyle |= WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP;
             return cp;
         }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ExtendGlassFrame();
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+    }
+
+    void ExtendGlassFrame()
+    {
+        WindowMargins margins;
+        margins.Left = -1;
+        margins.Right = -1;
+        margins.Top = -1;
+        margins.Bottom = -1;
+        int hr = DwmExtendFrameIntoClientArea(Handle, ref margins);
+        if (hr != 0) Log("transparent frame failed: " + hr);
     }
 
     void OnKeyDown(object sender, KeyEventArgs e)
@@ -538,18 +558,14 @@ sealed class PetForm : Form
         {
             lock (stateGate) { wantHideResults = true; }
         }
-        if (msg == WM_LBUTTONDOWN && inside && !insideResults)
+        if (msg == WM_LBUTTONDOWN && inside && !insideResults && !dragActive)
         {
-            if (!dragActive && hwnd != IntPtr.Zero)
-                PostMessage(hwnd, WM_APP_DRAG, IntPtr.Zero, IntPtr.Zero);
-            return (IntPtr)1;
+            lock (stateGate) { wantDrag = true; }
         }
         if (msg == WM_RBUTTONDOWN && inside && !insideResults)
         {
             lock (stateGate) { wantMenu = true; }
-            return (IntPtr)1;
         }
-        if (msg == WM_RBUTTONUP && inside && !insideResults) return (IntPtr)1;
         return CallNextHookEx(mouseHook, nCode, wParam, lParam);
     }
 
@@ -557,8 +573,11 @@ sealed class PetForm : Form
     {
         if (closing || IsDisposed || !IsHandleCreated || dragActive) return;
         int now = Environment.TickCount;
-        int sinceQueue = unchecked(now - dragQueuedTick);
-        if (!hop && sinceQueue >= 0 && sinceQueue < 400) return;
+        if (dragQueuedTick != 0)
+        {
+            int sinceQueue = unchecked(now - dragQueuedTick);
+            if (sinceQueue >= 0 && sinceQueue < 400) return;
+        }
         dragQueuedTick = now;
         int serial = Interlocked.Increment(ref dragSerial);
         if (InvokeRequired)
@@ -569,10 +588,9 @@ sealed class PetForm : Form
         RunSystemDrag(serial, hop);
     }
 
-    // WM_NCLBUTTONDOWN enters Windows' own move loop, so the character follows
-    // the cursor. A swallowed click never reaches that loop's button state;
-    // if the button is still down when the call returns, follow Cursor, which
-    // is in the same coordinate space as Location.
+    // The click has reached this thread, so Windows' caption move can see the
+    // button. If that move returns while the button is still down, follow the
+    // cursor. The window is not color-keyed, so Location moves the WebView2.
     void RunSystemDrag(int serial, bool hop)
     {
         if (serial != dragSerial || dragActive || closing || IsDisposed) return;
@@ -584,6 +602,7 @@ sealed class PetForm : Form
             Point start = Cursor.Position;
             if (ButtonDown())
             {
+                Log("system drag");
                 ReleaseCapture();
                 SendMessage(Handle, WM_NCLBUTTONDOWN, HTCAPTION, 0);
                 if (ButtonDown()) TrackDrag(origin, start);
@@ -654,6 +673,7 @@ sealed class PetForm : Form
         bool show;
         bool close;
         bool hideResults;
+        bool drag;
         lock (stateGate)
         {
             show = wantMenu;
@@ -662,10 +682,13 @@ sealed class PetForm : Form
             wantCloseMenu = false;
             hideResults = wantHideResults;
             wantHideResults = false;
+            drag = wantDrag;
+            wantDrag = false;
         }
         if (close) CloseMenu();
         if (show) ShowMenu();
         else if (hideResults) HideResults();
+        if (drag) QueueSystemDrag(false);
     }
 
     void MoveTo(int x, int y)

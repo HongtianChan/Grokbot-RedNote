@@ -34,7 +34,7 @@ from search_query import (
     SEARCH_SORT_SETTLE,
     plan_retrieval,
 )
-from platform_host import current_state_dir, read_https_progid
+from platform_host import current_state_dir, read_https_progid, service_log_path
 
 DEBUG_PORT = 18766
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -144,6 +144,40 @@ def terminate_pid(pid: int) -> None:
 def should_quit_search_browser(data: dict) -> bool:
     """A sign-in window stays. Every other search quits its browser."""
     return not bool(data.get("loginWall"))
+
+
+def initial_page_failed(exc: BaseException) -> bool:
+    """The first page is gone. Continuing the search would reuse a dead connection."""
+    text = str(exc)
+    return (
+        text.startswith("Browser connection closed")
+        or text.startswith("Browser command ")
+        or text.startswith("The browser did not open a page")
+    )
+
+
+def with_browser_exit(message: str, exit_code: Optional[int]) -> str:
+    if exit_code is None:
+        return message
+    return "%s The browser process exited with code %s." % (message, exit_code)
+
+
+def _record_browser_phase(method: str, started: float, outcome: str) -> None:
+    watched = method in ("Page.enable", "Page.navigate", "Runtime.evaluate", "handshake")
+    if outcome == "ok" and not watched:
+        return
+    path = service_log_path(sys.platform, Path.home(), os.environ)
+    line = "%s browser %s %s %.2fs\n" % (
+        time.strftime("%Y-%m-%d %H:%M:%S"),
+        outcome,
+        method,
+        time.perf_counter() - started,
+    )
+    try:
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(line)
+    except OSError:
+        pass
 
 
 def launch_args(exe: str, profile: str) -> list[str]:
@@ -393,16 +427,41 @@ class CdpPage:
         self._next = 0
 
     def call(self, method: str, params: Optional[dict] = None, timeout: int = 30) -> dict:
+        started = time.perf_counter()
+        outcome = "failed"
+        try:
+            result = self._invoke(method, params, timeout)
+            outcome = "ok"
+            return result
+        finally:
+            _record_browser_phase(method, started, outcome)
+
+    def _invoke(self, method: str, params: Optional[dict], timeout: int) -> dict:
         self._next += 1
         message_id = self._next
+        deadline = time.monotonic() + timeout
         self.ws.sock.settimeout(timeout)
-        self.ws.send_text(json.dumps({
-            "id": message_id,
-            "method": method,
-            "params": params or {},
-        }))
+        try:
+            self.ws.send_text(json.dumps({
+                "id": message_id,
+                "method": method,
+                "params": params or {},
+            }))
+        except (TimeoutError, socket.timeout) as exc:
+            raise ChromeError("Browser command %s timed out while sending" % method) from exc
+        except OSError as exc:
+            raise ChromeError("Browser connection closed during %s" % method) from exc
         while True:
-            message = json.loads(self.ws.recv_text())
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ChromeError("Browser command %s timed out after %ss" % (method, timeout))
+            self.ws.sock.settimeout(remaining)
+            try:
+                message = json.loads(self.ws.recv_text())
+            except (TimeoutError, socket.timeout) as exc:
+                raise ChromeError("Browser command %s timed out after %ss" % (method, timeout)) from exc
+            except OSError as exc:
+                raise ChromeError("Browser connection closed during %s" % method) from exc
             if message.get("id") != message_id:
                 continue
             if "error" in message:
@@ -420,6 +479,8 @@ class LiveConnector:
         self.target_id = ""
         self.profile = ""
         self._ws: Optional[WsClient] = None
+        self._browser: Optional[subprocess.Popen] = None
+        self._browser_log: Optional[Any] = None
 
     def connect(self) -> CdpPage:
         self._ensure_browser()
@@ -429,8 +490,20 @@ class LiveConnector:
             raise ChromeError("Browser did not provide a page debugger URL")
         self.target_id = str(info.get("id") or "")
         self._save_target(self.target_id)
-        self._ws = WsClient(ws_url)
+        started = time.perf_counter()
+        try:
+            self._ws = WsClient(ws_url)
+        except ChromeError:
+            _record_browser_phase("handshake", started, "failed")
+            raise
+        _record_browser_phase("handshake", started, "ok")
         return CdpPage(self._ws)
+
+    def browser_exit_code(self) -> Optional[int]:
+        process = self._browser
+        if process is None:
+            return None
+        return process.poll()
 
     def close(self) -> None:
         target_id = self.target_id or self._load_target()
@@ -453,9 +526,15 @@ class LiveConnector:
         """Close the page, then quit only the dedicated browser process."""
         self.close()
         profile = self.profile
-        if not profile or sys.platform != "win32":
-            return
-        terminate_pid(pid_from_command_lines(_windows_pid_command_lines(), profile))
+        if profile and sys.platform == "win32":
+            terminate_pid(pid_from_command_lines(_windows_pid_command_lines(), profile))
+        log_file = self._browser_log
+        self._browser_log = None
+        if log_file is not None:
+            try:
+                log_file.close()
+            except OSError:
+                pass
 
     def _ensure_browser(self) -> None:
         kind, exe = _resolve_browser()
@@ -474,9 +553,12 @@ class LiveConnector:
         if decision == "attach":
             return
         profile.mkdir(parents=True, exist_ok=True)
+        log_path = current_state_dir() / "browser.stderr.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_file = log_path.open("ab")
         kwargs = {
             "stdout": subprocess.DEVNULL,
-            "stderr": subprocess.DEVNULL,
+            "stderr": log_file,
             "stdin": subprocess.DEVNULL,
         }
         if sys.platform == "win32":
@@ -485,7 +567,12 @@ class LiveConnector:
             )
         else:
             kwargs["start_new_session"] = True
-        subprocess.Popen(launch_args(str(exe), str(profile)), **kwargs)
+        try:
+            self._browser = subprocess.Popen(launch_args(str(exe), str(profile)), **kwargs)
+        except OSError:
+            log_file.close()
+            raise
+        self._browser_log = log_file
         deadline = time.time() + 20
         while time.time() < deadline:
             if _port_is_open():
@@ -576,6 +663,7 @@ def _profile_command_lines() -> list[str]:
     if sys.platform != "win32":
         return []
     script = (
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
         "Get-CimInstance Win32_Process | "
         "Where-Object { $_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe' } | "
         "Select-Object -ExpandProperty CommandLine"
@@ -585,17 +673,20 @@ def _profile_command_lines() -> list[str]:
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=8,
         )
     except (OSError, subprocess.TimeoutExpired):
         return []
     if result.returncode != 0:
         return []
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    return [line.strip() for line in (result.stdout or "").splitlines() if line.strip()]
 
 
 def _windows_pid_command_lines() -> list[str]:
     script = (
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
         "Get-CimInstance Win32_Process | "
         "Where-Object { $_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe' } | "
         "ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"
@@ -605,13 +696,15 @@ def _windows_pid_command_lines() -> list[str]:
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=8,
         )
     except (OSError, subprocess.TimeoutExpired):
         return []
     if result.returncode != 0:
         return []
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    return [line.strip() for line in (result.stdout or "").splitlines() if line.strip()]
 
 
 def wait_until_ready(page: Any, timeout: float, extra_settle: float, sleep: Any) -> None:
@@ -742,7 +835,9 @@ def has_login_session(page: Any) -> bool:
 def _page_snapshot(page: Any) -> dict:
     try:
         data = execute_js_file(page, JS_SEARCH)
-    except ChromeError:
+    except ChromeError as exc:
+        if initial_page_failed(exc):
+            raise
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -832,8 +927,11 @@ class WindowsChromeSession:
         page = self.connector.connect()
         try:
             data = run_page_search(page, keyword, sort, self._sleep, place_browser_window)
-        except Exception:
+        except Exception as exc:
+            code = self.connector.browser_exit_code()
             self.quit_browser()
+            if code is not None:
+                raise ChromeError(with_browser_exit(str(exc), code)) from exc
             raise
         if should_quit_search_browser(data):
             self.quit_browser()

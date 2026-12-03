@@ -26,6 +26,13 @@ class CodexPluginTests(unittest.TestCase):
         text = skill.read_text(encoding="utf-8")
         self.assertIn("src/grokbot_rednote.py", text)
         self.assertIn("127.0.0.1:18765", text)
+        self.assertIn("cloud computer", text)
+        self.assertIn("codex plugin marketplace add", text)
+
+    def test_project_enables_the_plugin_without_a_user_marketplace(self):
+        text = (ROOT / ".codex" / "config.toml").read_text(encoding="utf-8")
+        self.assertIn('[plugins."grokbot-rednote@grokbot-rednote"]', text)
+        self.assertIn("enabled = true", text)
 
     def test_interface_keeps_prompts_short(self):
         interface = load_json(ROOT / ".codex-plugin" / "plugin.json")["interface"]

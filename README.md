@@ -179,13 +179,9 @@ On success, it returns note titles and links. You can also give Grok Bot the rep
 
 ## Codex
 
-Codex on this same computer uses this repository. The manifest is `.codex-plugin/plugin.json`, and the skill stays in `skills/`. From the repository root:
+Codex on this same computer reads the marketplace in the repository, `.agents/plugins/marketplace.json`. The plugin manifest is `.codex-plugin/plugin.json`, and the skill stays in `skills/`. Open this repository in the Codex desktop app, trust the project, then install Grokbot-RedNote from that marketplace. A ChatGPT Work session cannot create the marketplace directory under the user's `.codex` folder, so do not register it from there.
 
-```sh
-codex plugin marketplace add .
-```
-
-Install Grokbot-RedNote from that marketplace in Codex. Search still goes to `http://127.0.0.1:18765` on this computer. The ChatGPT website cannot reach that service.
+Search still goes to `http://127.0.0.1:18765` on this computer. The ChatGPT website cannot reach that service. A dot can call it only from a task on this computer, after the ChatGPT desktop app is allowed to access the computer. The dot's cloud computer is a different machine.
 
 ## Daily search limit
 
