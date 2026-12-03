@@ -1,4 +1,5 @@
 import Cocoa
+import CoreVideo
 import Foundation
 import QuartzCore
 import WebKit
@@ -43,6 +44,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var service: Process?
     var startedService = false
     var pollTimer: Timer?
+    var gazeLink: CVDisplayLink?
+    var gazeActivity: NSObjectProtocol?
+    var gazeLock = NSLock()
+    var gazeQueued = false
+    var gazeInFlight = false
+    var gazePending = false
+    var sentGazeX = CGFloat.nan
+    var sentGazeY = CGFloat.nan
     var lastSignature = ""
     var pageReady = false
     var glass: NSVisualEffectView?
@@ -59,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         watchClose()
         startPolling()
+        startGazeTracking()
     }
 
     private func watchClose() {
@@ -113,6 +123,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         pollTimer?.invalidate()
+        if let gazeLink {
+            CVDisplayLinkStop(gazeLink)
+        }
+        if let gazeActivity {
+            ProcessInfo.processInfo.endActivity(gazeActivity)
+        }
         stopService()
     }
 
@@ -207,6 +223,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if attemptsLeft <= 0 { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             self?.loadScene(attemptsLeft: attemptsLeft - 1)
+        }
+    }
+
+    // The page only hears the pointer while it is over this window.
+    // Sample the screen cursor on the display refresh, including the
+    // corners outside this window, and keep doing it when the app is not key.
+    private func startGazeTracking() {
+        gazeActivity = ProcessInfo.processInfo.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep,
+            reason: "Keep the pet looking at the cursor"
+        )
+        var link: CVDisplayLink?
+        guard CVDisplayLinkCreateWithActiveCGDisplays(&link) == kCVReturnSuccess, let link else { return }
+        gazeLink = link
+        let callback: CVDisplayLinkOutputCallback = { _, _, _, _, _, context in
+            guard let context else { return kCVReturnSuccess }
+            let app = Unmanaged<AppDelegate>.fromOpaque(context).takeUnretainedValue()
+            app.scheduleGaze()
+            return kCVReturnSuccess
+        }
+        CVDisplayLinkSetOutputCallback(link, callback, Unmanaged.passUnretained(self).toOpaque())
+        CVDisplayLinkStart(link)
+    }
+
+    private func scheduleGaze() {
+        gazeLock.lock()
+        let already = gazeQueued
+        gazeQueued = true
+        gazeLock.unlock()
+        if already { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.gazeLock.lock()
+            self.gazeQueued = false
+            self.gazeLock.unlock()
+            self.pushGaze()
+        }
+    }
+
+    private func pushGaze() {
+        guard pageReady, let window, let webView else { return }
+        let mouse = NSEvent.mouseLocation
+        let frame = window.frame
+        let x = mouse.x - frame.minX
+        let y = frame.maxY - mouse.y
+        if abs(x - sentGazeX) < 0.35, abs(y - sentGazeY) < 0.35 { return }
+        if gazeInFlight {
+            gazePending = true
+            return
+        }
+        sentGazeX = x
+        sentGazeY = y
+        gazeInFlight = true
+        let js = String(format: "window.setGazeFromWindow && window.setGazeFromWindow(%.2f, %.2f)", x, y)
+        webView.evaluateJavaScript(js) { [weak self] _, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.gazeInFlight = false
+                if self.gazePending {
+                    self.gazePending = false
+                    self.pushGaze()
+                }
+            }
         }
     }
 

@@ -1071,14 +1071,15 @@ function ia(e) {
   return { pitch: t, yaw: n, lift: r, squash: [i, a] };
 }
 var oa = 1 / 60;
-var sa = 0.55;
+var sa = 1;
+var la = 2.4;
 var ca = { heartChubby: 0.6, wedge: 0.55 };
 function ua(e) {
-  return 1 - 0.86 ** (e / oa);
+  return 1 - 0.7 ** (e / oa);
 }
 function da(e, t, n) {
   let r = e !== `sphere`, i = ca[e] ?? 1;
-  return { rx: -(r ? 19 : 14) * i * n, ry: (r ? 26 : 18) * i * t, px: (r ? 0.07 : 0.03) * t, py: (r ? 0.055 : 0.024) * n };
+  return { rx: -(r ? 24 : 20) * i * n, ry: (r ? 30 : 26) * i * t, px: (r ? 0.09 : 0.042) * t, py: (r ? 0.07 : 0.034) * n };
 }
 function fa(e, t, n = la) {
   let r = Math.max(e.width, 1) * n, i = (e2) => Math.max(-1, Math.min(1, e2));
@@ -1350,7 +1351,7 @@ function eo(e = {}) {
     let i2 = s.snapshot();
     i2.amount > 0 || !i2.isSettled ? c ??= [Qa(l[0]), Qa(l[1]), Qa(l[2])] : c = null, T += e2;
   }, frame() {
-    let e2 = g.isAlways && y && !x ? da(r, g.cx, g.cy) : null, t2 = sa * g.hold, i2 = ia(te), a2 = [l[0] + (e2 ? e2.rx * t2 : 0) + i2.pitch, l[1] + (e2 ? e2.ry * t2 : 0) + i2.yaw, l[2]], o2 = [u[0] + (e2 ? e2.px * t2 : 0), u[1] + (e2 ? e2.py * t2 : 0) + i2.lift], m2 = [d[0] * i2.squash[0], d[1] * i2.squash[1]], h2 = n.inspectWeight(), _2 = s.snapshot(), v2 = 1 - _2.amount, b2 = _2.spin % (2 * Math.PI) / Ir, S2 = c ?? [0, 0, 0], C2 = (e3) => S2[e3] + (a2[e3] - S2[e3]) * v2, E2 = C2(1);
+    let aim = Math.min(1, Math.hypot(g.cx, g.cy)), calm = g.isAlways && y && !x ? 1 - 0.82 * aim * Math.min(1, g.hold) : 1, e2 = g.isAlways && y && !x ? da(r, g.cx, g.cy) : null, t2 = sa * g.hold, i2 = ia(te), a2 = [l[0] * calm + (e2 ? e2.rx * t2 : 0) + i2.pitch, l[1] * calm + (e2 ? e2.ry * t2 : 0) + i2.yaw, l[2]], o2 = [u[0] * calm + (e2 ? e2.px * t2 : 0), u[1] * calm + (e2 ? e2.py * t2 : 0) + i2.lift], m2 = [d[0] * i2.squash[0], d[1] * i2.squash[1]], h2 = n.inspectWeight(), _2 = s.snapshot(), v2 = 1 - _2.amount, b2 = _2.spin % (2 * Math.PI) / Ir, S2 = c ?? [0, 0, 0], C2 = (e3) => S2[e3] + (a2[e3] - S2[e3]) * v2, E2 = C2(1);
     return { body: r, quat: Hr(C2(0) * Ir, (E2 + b2) * Ir, C2(2) * Ir), zoom: p, offset: v2 === 1 ? o2 : [o2[0] * v2, o2[1] * v2], squash: v2 === 1 ? m2 : [1 + (m2[0] - 1) * v2, 1 + (m2[1] - 1) * v2], squashAnchor: f, eyes: _2.amount >= Ya ? null : ye(E2, h2), glow: w && { ...w, midT: 0.5 + 0.5 * Math.sin(T * 1e3 / 860) }, inspectWeight: h2, bodies: he(), morph: _2.kind === null && _2.isSettled ? null : _2 };
   } };
 }
@@ -3950,13 +3951,8 @@ function p_(e) {
     });
     return r2.observe(e2), () => r2.disconnect();
   }, S = (e2) => {
-    if (a.setGazeAlways(t.isFollowingPointer), !t.isFollowingPointer) return null;
-    let n2 = (t2) => {
-      a.setGaze(fa(e2.getBoundingClientRect(), { x: t2.clientX, y: t2.clientY })), l?.wake();
-    };
-    return window.addEventListener(`pointermove`, n2, { passive: true }), () => {
-      window.removeEventListener(`pointermove`, n2), a.setGaze(null), l?.wake();
-    };
+    a.setGazeAlways(t.isFollowingPointer);
+    return null;
   }, C = (e2) => {
     if (r()) return null;
     let n2 = 1e3 / Math.max(1, t.maxFrameRate), s2 = 0, c2 = 0, u2 = false, d2 = true, f2 = (e3) => {
@@ -4001,7 +3997,7 @@ function p_(e) {
   }, poke: (e2, t2) => {
     n || (a.poke(e2, t2), m());
   }, gaze: (e2) => {
-    n || (a.setGaze(e2), m());
+    n || (a.setGaze(e2), l?.wake());
   } };
 }
 
@@ -4637,6 +4633,40 @@ window.setAvatar = (config) => {
   if (!avatar) avatar = createAvatar2(target, { ...next, size });
   else avatar.update(next);
 };
+var gazeReach = 240;
+var gazeBox = null;
+var gazeBoxAt = 0;
+function clampGaze(value) {
+  return Math.max(-1, Math.min(1, value));
+}
+function gazeBounds() {
+  const now = performance.now();
+  if (gazeBox && now - gazeBoxAt < 200) return gazeBox;
+  const host = document.querySelector("#avatar");
+  if (!host) return null;
+  const rect = host.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) return null;
+  gazeBox = rect;
+  gazeBoxAt = now;
+  return rect;
+}
+window.setGazeFromWindow = (x, y) => {
+  if (!avatar || typeof avatar.gaze !== "function") return;
+  const rect = gazeBounds();
+  if (!rect) return;
+  const reach = Math.max(rect.width * 0.72, gazeReach);
+  let gx = (x - (rect.left + rect.width / 2)) / reach;
+  let gy = -((y - (rect.top + rect.height / 2)) / reach);
+  const mag = Math.hypot(gx, gy);
+  if (mag > 1) {
+    gx /= mag;
+    gy /= mag;
+  }
+  avatar.gaze([clampGaze(gx), clampGaze(gy)]);
+};
+window.addEventListener("pointermove", (event) => {
+  window.setGazeFromWindow(event.clientX, event.clientY);
+}, { passive: true });
 window.renderStill = (config) => renderAvatarPng({ ...config, size: 128 });
 window.prepareLive = (config) => {
   const target = document.querySelector("#live");
