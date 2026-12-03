@@ -178,4 +178,4 @@ codex plugin marketplace add .
 
 ## 许可证
 
-本项目采用 [MIT License](LICENSE)。通过商店安装的插件对用户免费。完整文本见 [LICENSE](LICENSE)。
+本项目采用 [MIT License](LICENSE)。插件不另外收费。完整文本见 [LICENSE](LICENSE)。

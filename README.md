@@ -193,4 +193,4 @@ Running from this repository allows 10 searches per day, resetting at local midn
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE). The plugin is free to add from the marketplace. See [LICENSE](LICENSE) for the full text.
+This project is licensed under the [MIT License](LICENSE). The plugin has no extra charge. See [LICENSE](LICENSE) for the full text.
