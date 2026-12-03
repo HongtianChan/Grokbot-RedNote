@@ -2,6 +2,9 @@
 .DS_Store
 **/.DS_Store
 
+# Brainstorm mockups
+.superpowers/
+
 # Python
 __pycache__/
 *.py[cod]
@@ -36,3 +39,8 @@ Grokbot-RedNote.app/
 
 # This machine's unlimited launcher. The published install stays at 10 searches/day.
 local/
+
+# Promo render output and its local toolchain
+promo/out/
+promo/node_modules/
+promo/media/

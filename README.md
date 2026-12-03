@@ -40,6 +40,34 @@ Grokbot-RedNote is a plugin for Grok Bot. It searches Xiaohongshu in a signed-in
 
 The public repo allows 10 searches a day.
 
+## Questions
+
+### Can this affect the account?
+
+I built this, and I use it. I am the last person who wants an account restricted because of it, and I worry about that more than anyone reading this. The sign-in stays in a browser profile on this computer, and the visit leaves through this computer's network. The window appears only when Xiaohongshu asks for sign-in. Sign in once there. Later searches reuse it. Xiaohongshu can still ask again. The sign-in is not sent to the author's server, and the author does not run one. The search is sent to Xiaohongshu, the same way a search in your own browser is.
+
+This is an unofficial plugin. Xiaohongshu's terms do not allow an unauthorized third-party plugin to sign in or use the platform. It has no partnership or authorization with Xiaohongshu or xAI. I am trying to talk with the official side. Account safety comes first. The risk of a restriction is small, and it is not zero. The public version allows 10 searches a day, and that cap should probably be lower, to limit abuse. The count resets at local midnight.
+
+### What does one read return?
+
+One discover page, or one search. The first screen only, at most 20 notes. Each note is a title, an author, a like count, and a link. The like count is the number printed on the card. It does not download videos or images, and it does not return note text or comments to the chat.
+
+### When does it browse, and when does it search?
+
+A request with no specific subject opens the discover page and ranks the cards by the like count printed on them. It does not type "today's hot notes" into the search box. A named subject is one search, most liked by default. The service stays on this computer at `127.0.0.1`.
+
+### Why does a share link show the note?
+
+`xhslink.cn` opens that note's web page, and the address carries the `xsec_token` from that share. The page can show the text, the video, and the comments it has already loaded. The plugin does not pull those back into the chat. The Bot can look at what the page is already playing. The plugin does not download the video file. A note address without that share token often stops on a sign-in page or a blank page.
+
+### How is this different from computer use?
+
+Computer use is the Bot clicking through the page on its cloud computer, one screen at a time. It can open the note and the comments, and it reads numbers off the picture. That does not do much with an agent. At that point you might as well scroll Xiaohongshu yourself. This plugin makes one call and returns the fields on that first screen of cards.
+
+### Why not the cloud computer or an MCP server?
+
+Every Grok Bot on the account shares one cloud computer, and a Xiaohongshu sign-in on it is shared too. Visits leave from that shared cloud address range by default, and some sites block that kind of address. The official catalog has no Xiaohongshu connector. This plugin keeps the sign-in and the read on your computer.
+
 ## Privacy
 
 On macOS, search runs on your Mac. The local service listens only on `127.0.0.1`. It starts its own Chrome or Edge profile under `~/Library/Application Support/Grokbot-RedNote` and keeps that browser hidden. Your everyday browser is not read and is not brought forward. The companion window stays in front. The query, note titles, and links are not sent to the author's server. The service log records the route only, such as `GET /search`, and leaves the query out. The daily count stays on this Mac. There is no account system.
