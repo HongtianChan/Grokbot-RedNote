@@ -1,3 +1,5 @@
+import { playOpen, playClose } from "./sfx.js";
+
 const statusEl = document.getElementById("status");
 const quotaEl = document.getElementById("quota");
 
@@ -506,7 +508,13 @@ function setChatOpen(open) {
   const mid = document.getElementById("mid");
   const thought = document.getElementById("thought");
   const stage = document.getElementById("stage-area");
-  if (mid) mid.classList.toggle("chat", !!open);
+  const next = !!open;
+  const wasOpen = !!(mid && mid.classList.contains("chat"));
+  if (mid) mid.classList.toggle("chat", next);
+  if (next !== wasOpen) {
+    if (next) playOpen();
+    else playClose();
+  }
   if (thought) thought.setAttribute("aria-hidden", open ? "false" : "true");
   if (stage) {
     stage.setAttribute("aria-expanded", open ? "true" : "false");

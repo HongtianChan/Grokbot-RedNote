@@ -58,6 +58,8 @@ _MEDIA = {
     ".png": "image/png",
     ".webp": "image/webp",
     ".ico": "image/x-icon",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
 }
 
 _lock = threading.Lock()

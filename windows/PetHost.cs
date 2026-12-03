@@ -738,6 +738,7 @@ sealed class PetForm : Form
         resultsPanel.StickTo(this);
         if (!resultsPanel.Visible) resultsPanel.Show();
         SyncResultsRect();
+        PlaySound("open");
     }
 
     bool HideResults()
@@ -745,6 +746,7 @@ sealed class PetForm : Form
         if (resultsPanel == null || resultsPanel.IsDisposed || !resultsPanel.Visible) return false;
         resultsPanel.Hide();
         SyncResultsRect();
+        PlaySound("close");
         return true;
     }
 
@@ -928,6 +930,21 @@ sealed class PetForm : Form
         {
             if (pageReady && webView != null && webView.CoreWebView2 != null)
                 webView.CoreWebView2.ExecuteScriptAsync("window.petHop&&window.petHop()");
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    void PlaySound(string name)
+    {
+        string script = name == "close"
+            ? "window.petSound&&window.petSound('close')"
+            : "window.petSound&&window.petSound('open')";
+        try
+        {
+            if (pageReady && webView != null && webView.CoreWebView2 != null)
+                webView.CoreWebView2.ExecuteScriptAsync(script);
         }
         catch (Exception)
         {

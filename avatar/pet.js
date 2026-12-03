@@ -1,3 +1,5 @@
+import { playClose, playOpen } from "./sfx.js";
+
 const POLL_MS = 250;
 let lastSignature = "";
 let polling = false;
@@ -34,6 +36,11 @@ async function poll() {
     polling = false;
   }
 }
+
+window.petSound = function (name) {
+  if (name === "close") playClose();
+  else if (name === "open") playOpen();
+};
 
 function hop() {
   const slot = document.getElementById("actor-slot");
