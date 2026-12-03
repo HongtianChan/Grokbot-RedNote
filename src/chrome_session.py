@@ -30,6 +30,7 @@ from windows_browser import (
     _window_id_from,
     browser_profile_dir,
     decide_launch,
+    open_note_page,
     pick_existing_page,
     pid_from_command_lines,
     run_page_search,
@@ -365,6 +366,15 @@ class ChromeSession:
 
     def close_window(self) -> None:
         self.quit_browser()
+
+    def open_note(self, url: str) -> None:
+        """Open a note in this profile and leave the browser running.
+
+        The default browser is a different profile and does not have this
+        sign-in. Closing this browser keeps the cookies in its user-data-dir.
+        """
+        page = self.connector.connect()
+        open_note_page(page, url, self._place)
 
     def search(self, keyword: str, sort: Optional[str] = None) -> dict:
         page = self.connector.connect()

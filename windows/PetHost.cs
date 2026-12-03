@@ -366,8 +366,46 @@ sealed class PetForm : Form
         }
     }
 
+    static bool IsLocalGo(string url)
+    {
+        if (string.IsNullOrEmpty(url)) return false;
+        Uri parsed;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out parsed)) return false;
+        if (parsed.Host != "127.0.0.1" && parsed.Host != "localhost") return false;
+        if (parsed.Port != 18765) return false;
+        string path = parsed.AbsolutePath ?? "";
+        while (path.EndsWith("/")) path = path.Substring(0, path.Length - 1);
+        return path == "/go";
+    }
+
+    static void RequestLocalGo(string url)
+    {
+        try
+        {
+            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
+            request.Method = "GET";
+            request.Timeout = 30000;
+            request.ReadWriteTimeout = 30000;
+            using (WebResponse response = request.GetResponse())
+            {
+                Stream stream = response.GetResponseStream();
+                if (stream != null) stream.Close();
+            }
+        }
+        catch (Exception)
+        {
+        }
+    }
+
     void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
     {
+        if (IsLocalGo(e.Uri))
+        {
+            e.Cancel = true;
+            string target = e.Uri;
+            ThreadPool.QueueUserWorkItem(delegate { RequestLocalGo(target); });
+            return;
+        }
         if (e.Uri != null && e.Uri.StartsWith(ServiceOrigin, StringComparison.Ordinal)) return;
         e.Cancel = true;
     }
@@ -842,6 +880,13 @@ sealed class PetForm : Form
 
         void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
         {
+            if (IsLocalGo(e.Uri))
+            {
+                e.Cancel = true;
+                string target = e.Uri;
+                ThreadPool.QueueUserWorkItem(delegate { RequestLocalGo(target); });
+                return;
+            }
             if (e.Uri != null && e.Uri.StartsWith(ServiceOrigin, StringComparison.Ordinal)) return;
             e.Cancel = true;
             OpenExternal(e.Uri);
@@ -850,6 +895,12 @@ sealed class PetForm : Form
         void OnNewWindow(object sender, CoreWebView2NewWindowRequestedEventArgs e)
         {
             e.Handled = true;
+            if (IsLocalGo(e.Uri))
+            {
+                string target = e.Uri;
+                ThreadPool.QueueUserWorkItem(delegate { RequestLocalGo(target); });
+                return;
+            }
             OpenExternal(e.Uri);
         }
 

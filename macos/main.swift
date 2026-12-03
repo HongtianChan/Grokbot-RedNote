@@ -332,6 +332,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return ok
     }
 
+    private func isLocalGo(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        if host != serviceHost && host != "localhost" { return false }
+        if url.port != servicePort { return false }
+        let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return path == "go"
+    }
+
+    // Fetch /go in this app. The service then opens the note in the profile
+    // that already signed in. The default browser does not have that sign-in.
+    private func openSignedInNote(_ url: URL) {
+        startServiceIfNeeded()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            for _ in 0..<40 {
+                if self.isServiceUp() { break }
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 30
+            URLSession.shared.dataTask(with: request).resume()
+        }
+    }
+
     private func presentError(_ message: String) {
         let alert = NSAlert()
         alert.messageText = "Grokbot-RedNote"
@@ -354,8 +378,13 @@ extension AppDelegate: WKNavigationDelegate {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
-        // Keep the scene in-window; open note links in the default browser
-        // so /go can 302 with its xsec_token intact.
+        if navigationAction.navigationType == .linkActivated,
+           let url = navigationAction.request.url,
+           isLocalGo(url) {
+            openSignedInNote(url)
+            decisionHandler(.cancel)
+            return
+        }
         if navigationAction.navigationType == .linkActivated,
            let url = navigationAction.request.url,
            let scheme = url.scheme?.lowercased(),

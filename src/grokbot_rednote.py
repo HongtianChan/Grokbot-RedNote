@@ -407,6 +407,31 @@ def _bring_gui_forward() -> None:
     focus_companion(ROOT)
 
 
+def opened_note_page() -> str:
+    return (
+        "<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\">"
+        "<title>Grokbot-RedNote</title>"
+        "<body style=\"font:16px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;"
+        "padding:32px;max-width:36em\">"
+        "<p>这篇笔记在已经登录的浏览器里打开了。那个浏览器关掉之后，登录还留在这台电脑上。</p>"
+        "</body></html>"
+    )
+
+
+def deliver_note(location: str, opener) -> dict:
+    """Open a note in the signed-in profile. Do not redirect the caller.
+
+    A 302 follows inside the browser that requested /go. That is the
+    default browser, and it does not have the sign-in stored for search.
+    """
+    opener(location)
+    return {
+        "status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "body": opened_note_page(),
+    }
+
+
 def _run_search(keyword: str, sort: Optional[str] = None) -> dict:
     original = (keyword or "").strip()
     plan = plan_retrieval(original, sort)
@@ -474,12 +499,14 @@ class LocalHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_redirect(self, location: str) -> None:
-        self.send_response(302)
-        self.send_header("Location", location)
+    def _send_html(self, body: str, content_type: str) -> None:
+        raw = body.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", "0")
         self.end_headers()
+        self.wfile.write(raw)
 
     def _discard_body(self) -> None:
         length = int(self.headers.get("Content-Length") or 0)
@@ -539,7 +566,9 @@ class LocalHandler(BaseHTTPRequestHandler):
                     location = resolve_go_location(query)
                 except ValueError as exc:
                     return self._send(400, {"ok": False, "error": str(exc)})
-                return self._send_redirect(location)
+                with _lock:
+                    page = deliver_note(location, _session.open_note)
+                return self._send_html(page["body"], page["content_type"])
             if path in ("/search", "/browse"):
                 keyword = ""
                 if path == "/search":

@@ -168,6 +168,20 @@ def _window_id_from(result: dict) -> Optional[int]:
     return None
 
 
+def open_note_page(page: Any, url: str, place: Any) -> None:
+    """Show one note and leave that window on screen.
+
+    The caller decides which browser profile `page` belongs to. Note
+    viewing uses the profile that already holds the Xiaohongshu sign-in.
+    """
+    try:
+        page.call("Page.enable")
+    except ChromeError:
+        pass
+    page.call("Page.navigate", {"url": url})
+    place(page, visible=True)
+
+
 def place_browser_window(page: Any, *, visible: bool) -> None:
     """Move the automation window off-screen, or onto the screen for sign-in."""
     try:
@@ -804,6 +818,15 @@ class WindowsChromeSession:
 
     def close_window(self) -> None:
         self.quit_browser()
+
+    def open_note(self, url: str) -> None:
+        """Open a note in this profile and leave the browser running.
+
+        Search quits its window when it is done. A note the user is reading
+        stays up, in the same profile, so the saved sign-in is the one they see.
+        """
+        page = self.connector.connect()
+        open_note_page(page, url, place_browser_window)
 
     def search(self, keyword: str, sort: Optional[str] = None) -> dict:
         page = self.connector.connect()
