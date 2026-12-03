@@ -15,6 +15,7 @@ if str(SRC) not in sys.path:
 from grokbot_rednote import (  # noqa: E402
     IDLE_EXIT_SECONDS,
     SIGN_IN_EXIT_SECONDS,
+    host_quit_should_stop,
     keeps_service_awake,
     service_should_exit,
 )
@@ -52,6 +53,22 @@ class ServiceLifetimeTests(unittest.TestCase):
                 sign_in_for=120,
             )
         )
+
+    def test_reading_a_note_keeps_the_service_past_the_idle_limit(self):
+        self.assertFalse(
+            service_should_exit(
+                600,
+                0,
+                False,
+                IDLE_EXIT_SECONDS,
+                reading=True,
+            )
+        )
+
+    def test_grok_quitting_leaves_an_open_note(self):
+        self.assertFalse(host_quit_should_stop(True, True))
+        self.assertTrue(host_quit_should_stop(True, False))
+        self.assertFalse(host_quit_should_stop(False, True))
 
     def test_an_abandoned_sign_in_stops_the_service(self):
         self.assertTrue(

@@ -103,6 +103,7 @@ class OpenNoteTests(unittest.TestCase):
 
     def test_skill_sends_the_signed_in_link(self):
         text = (ROOT / "skills" / "grokbot-rednote-search" / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("Return each note's title and `url`", text)
-        self.assertNotIn("Return each note's title and `web_url`", text)
+        self.assertIn("`url` opens the note on this computer", text)
+        self.assertIn("`web_url` is the link for a phone", text)
+        self.assertIn("xsec_token", text)
         self.assertIn("default browser", text)

@@ -68,6 +68,7 @@ _hold_lock = threading.Lock()
 _stop_lock = threading.Lock()
 _last_touch = 0.0
 _login_hold = False
+_note_hold = False
 _sign_in_since = 0.0
 _host_pid = 0
 _stopped = False
@@ -120,6 +121,17 @@ def _login_holding() -> bool:
         return _login_hold
 
 
+def _set_note_hold(holding: bool) -> None:
+    global _note_hold
+    with _hold_lock:
+        _note_hold = holding
+
+
+def _note_holding() -> bool:
+    with _hold_lock:
+        return _note_hold
+
+
 def _sign_in_age(now: float) -> float:
     with _hold_lock:
         if not _login_hold or _sign_in_since <= 0:
@@ -146,13 +158,23 @@ def service_should_exit(
     signing_in: bool = False,
     sign_in_for: float = 0.0,
     sign_in_limit: float = SIGN_IN_EXIT_SECONDS,
+    reading: bool = False,
 ) -> bool:
-    """True when nobody is searching and no sign-in window is still in use."""
+    """True when nobody is searching and no sign-in or note window is in use."""
     if busy or open_requests > 0:
+        return False
+    if reading:
         return False
     if signing_in:
         return sign_in_for >= sign_in_limit
     return (now - last_touch) >= idle_after
+
+
+def host_quit_should_stop(host_quit: bool, reading: bool) -> bool:
+    """Grok Bot leaving stops the service, unless a note window is still open."""
+    if reading:
+        return False
+    return host_quit
 
 
 def _begin_request() -> None:
@@ -233,14 +255,20 @@ def _idle_watch(server: ThreadingHTTPServer) -> None:
     while True:
         time.sleep(1)
         now = time.monotonic()
-        if _host_pid > 0 and host_has_quit(_host_pid, _process_lines()):
-            # The user left Grok Bot. Release the sign-in browser too.
+        browser_open = _sign_in_browser_open()
+        # The user closed the window. Nothing is waiting on it.
+        if _note_holding() and not browser_open:
+            _set_note_hold(False)
+        if _login_holding() and not browser_open:
+            _set_login_hold(False)
+        reading = _note_holding()
+        host_quit = _host_pid > 0 and host_has_quit(_host_pid, _process_lines())
+        # Leaving Grok Bot stops the service. An open note stays up,
+        # and this process stays with it until that window is closed.
+        if host_quit_should_stop(host_quit, reading):
             _set_login_hold(False)
             _stop_service(server)
             return
-        # The user closed the sign-in window. Nothing is waiting on it.
-        if _login_holding() and not _sign_in_browser_open():
-            _set_login_hold(False)
         signing_in = _login_holding()
         age = _sign_in_age(now)
         if _force_stop or service_should_exit(
@@ -251,6 +279,7 @@ def _idle_watch(server: ThreadingHTTPServer) -> None:
             _open_requests(),
             signing_in,
             age,
+            reading=reading,
         ):
             # The sign-in was left open with nobody there. Release Chrome.
             if signing_in and age >= SIGN_IN_EXIT_SECONDS:
@@ -568,6 +597,7 @@ class LocalHandler(BaseHTTPRequestHandler):
                     return self._send(400, {"ok": False, "error": str(exc)})
                 with _lock:
                     page = deliver_note(location, _session.open_note)
+                _set_note_hold(True)
                 return self._send_html(page["body"], page["content_type"])
             if path in ("/search", "/browse"):
                 keyword = ""
