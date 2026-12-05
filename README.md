@@ -34,9 +34,13 @@ English | [中文](README.zh.md)
 > [!IMPORTANT]
 > This is an **unofficial** tool, and it is open source (this takes work, tips welcome -v-). Search uses a separate Chrome or Edge profile and does not open a window on screen. On macOS the companion window opens while it searches. On Windows a borderless desktop pet opens. That browser comes on-screen only when Xiaohongshu asks you to sign in. It has no partnership or authorization with Xiaohongshu or xAI.
 
+## A note on use
+
+This tool does not support or encourage scraping Xiaohongshu, and it is meant to be used in line with Xiaohongshu's terms of service. If Grok Bot can read Xiaohongshu content, it is because you asked it to. The plugin does not fetch or distribute that content on its own. It only keeps a browser sign-in on this computer, so your own logged-in browser can be used.
+
 ## What it is
 
-Grokbot-RedNote is a plugin for Grok Bot. It searches Xiaohongshu in a signed-in browser, collects the titles and links, and sends them back into the Grok Bot chat. It runs one search, keeps the first screen, at most 20 most-liked notes, then stops. It does not open notes, turn the page, or judge what the notes mean. macOS and Windows each use their own local service. They do not share files or browser profiles.
+Grokbot-RedNote is a plugin for Grok Bot. It searches Xiaohongshu in a signed-in browser, collects the titles and links, and sends them back into the Grok Bot chat. It runs one search, keeps the first screen, and returns however many notes that screen produced, then stops. It does not open notes, turn the page, or judge what the notes mean. macOS and Windows each use their own local service. They do not share files or browser profiles.
 
 The public repo allows 10 searches a day.
 
@@ -50,7 +54,7 @@ This is an unofficial plugin. Xiaohongshu's terms do not allow an unauthorized t
 
 ### What does one read return?
 
-One discover page, or one search. The first screen only, at most 20 notes. Each note is a title, an author, a like count, and a link. The like count is the number printed on the card. It does not download videos or images, and it does not return note text or comments to the chat.
+One discover page, or one search. The first screen only, and however many notes that screen produced. Each note is a title, an author, a like count, and a link. The like count is the number printed on the card. It does not download videos or images, and it does not return note text or comments to the chat.
 
 ### When does it browse, and when does it search?
 
@@ -81,7 +85,7 @@ Review needs the local service and one sign-in in the plugin's own browser.
 1. Install the plugin in Grok Bot from this repository, and run the service on this computer.
 2. Sign in once if the service brings its Chrome or Edge window on-screen. Later searches stay hidden and reuse that sign-in.
 3. Tell the Bot a search, for example: fill light for a selfie at home.
-4. A successful reply lists at most 20 note titles and links, and does not search a second time.
+4. A successful reply lists the titles and links from that single first screen, and does not search a second time.
 
 Author: Hongtian Chan ([chenhongtian.com](https://chenhongtian.com/), also called Drunk).
 
@@ -91,14 +95,14 @@ Author: Hongtian Chan ([chenhongtian.com](https://chenhongtian.com/), also calle
 
 - System `/usr/bin/python3`, version 3.9 or later; no `pip install` needed. The search service itself only requires this version of Python
 - `curl` (`install.sh` uses it to check whether the service is up)
-- Google Chrome or Microsoft Edge. The service keeps its own hidden profile. Sign in to the [Xiaohongshu website](https://www.rednote.com/) if that window comes on-screen. Your everyday browser can stay open.
+- Google Chrome or Microsoft Edge. The service keeps its own hidden profile. If that window comes on-screen, sign in on the [domestic site](https://www.xiaohongshu.com/) first. A profile that is already signed in only on [rednote.com](https://www.rednote.com/) keeps using that sign-in. Your everyday browser can stay open.
 
 If `/usr/bin/python3` is missing, `./install.sh` will tell you to install the macOS Command Line Tools (`xcode-select --install`).
 
 ### Windows
 
 - Python 3.9 or later from [python.org](https://www.python.org/downloads/windows/), with the py launcher enabled. No `pip install` needed. Windows does not include Python.
-- Google Chrome or Microsoft Edge. The service keeps its own profile. Sign in to the [Xiaohongshu website](https://www.rednote.com/) if that window comes on-screen.
+- Google Chrome or Microsoft Edge. The service keeps its own profile. If that window comes on-screen, sign in on the [domestic site](https://www.xiaohongshu.com/) first. A profile that is already signed in only on [rednote.com](https://www.rednote.com/) keeps using that sign-in.
 - PowerShell 5.1, which Windows 10 and Windows 11 already include.
 - The WebView2 runtime. Current Windows 11 and Edge already include it. The first search downloads the host libraries into `%LOCALAPPDATA%\Grokbot-RedNote`. No `pip install`.
 

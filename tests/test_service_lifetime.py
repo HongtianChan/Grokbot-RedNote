@@ -18,6 +18,7 @@ from grokbot_rednote import (  # noqa: E402
     host_quit_should_stop,
     keeps_service_awake,
     service_should_exit,
+    windowless_browser_should_quit,
 )
 
 
@@ -64,6 +65,12 @@ class ServiceLifetimeTests(unittest.TestCase):
                 reading=True,
             )
         )
+
+    def test_a_closed_window_quits_the_browser_process(self):
+        self.assertTrue(windowless_browser_should_quit(False, True, False))
+        self.assertFalse(windowless_browser_should_quit(True, True, False))
+        self.assertFalse(windowless_browser_should_quit(False, False, False))
+        self.assertFalse(windowless_browser_should_quit(False, True, True))
 
     def test_grok_quitting_leaves_an_open_note(self):
         self.assertFalse(host_quit_should_stop(True, True))

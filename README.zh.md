@@ -19,9 +19,13 @@ macOS 与 Windows · 开发中
 > [!IMPORTANT]
 > 这是一个**非官方**工具，开源（干活不易求打赏-v-）。搜索使用单独的 Chrome 或 Edge 配置，屏幕上不会打开浏览器窗口。macOS 上搜索时会打开伴侣窗口。Windows 上会打开一只无边框桌宠。只有小红书要求登录时，那个浏览器窗口才会出现。与小红书、xAI 均无合作、授权。
 
+## 说明
+
+本工具不支持、也不鼓励抓取小红书，使用上遵守小红书用户协议。Grok Bot 能看到小红书上的内容，是因为用户自己要求它去看；插件不会自行抓取这些内容，也不会对外分发。插件只在本机保留浏览器登录会话，方便使用用户自己已经登录的浏览器。
+
 ## 它是什么
 
-Grokbot-RedNote 是给 Grok Bot 用的插件。它在已登录账号的浏览器里执行小红书搜索，获取标题和链接，再发回和 Grok Bot 的聊天。只搜一次，默认按最多点赞，只取第一屏，最多 20 条，然后停止。不打开笔记，不翻页，也不做筛选或需求判断。macOS 和 Windows 各用各的本机服务，不共享文件，也不共享浏览器配置。
+Grokbot-RedNote 是给 Grok Bot 用的插件。它在已登录账号的浏览器里执行小红书搜索，获取标题和链接，再发回和 Grok Bot 的聊天。只搜一次，默认按最多点赞，只取第一屏，搜到多少条就返回多少条，然后停止。不打开笔记，不翻页，也不做筛选或需求判断。macOS 和 Windows 各用各的本机服务，不共享文件，也不共享浏览器配置。
 
 公开仓库每天 10 次。
 
@@ -35,7 +39,7 @@ Grokbot-RedNote 是给 Grok Bot 用的插件。它在已登录账号的浏览器
 
 ### 一次能读到什么？
 
-一次发现页，或一次搜索。只要第一屏，最多 20 条。每条是标题、作者、赞数和链接。赞数用卡片上的数字。不下载视频和图，不把正文和评论读回聊天。
+一次发现页，或一次搜索。只要第一屏，搜到多少条就返回多少条。每条是标题、作者、赞数和链接。赞数用卡片上的数字。不下载视频和图，不把正文和评论读回聊天。
 
 ### 发现页和搜索怎么选？
 
@@ -66,7 +70,7 @@ Computer use 是 Bot 在云电脑上自己点页面，一屏一屏看，能点�
 1. 在 Grok Bot 里从本仓库安装插件，并在这台电脑上运行服务。
 2. 若服务把 Chrome 或 Edge 窗口带到屏幕上，登录一次。之后的搜索保持隐藏，并沿用这次登录。
 3. 对 Bot 说一个搜索词，例如：一个人在家自拍补光。
-4. 成功时，回复里最多 20 条笔记的标题和链接，并且没有第二次搜索。
+4. 成功时，回复里是这一次搜索第一屏拿到的标题和链接，并且没有第二次搜索。
 
 作者：Hongtian Chan / Drunk [chenhongtian.com](https://chenhongtian.com/)。
 
@@ -76,14 +80,14 @@ Computer use 是 Bot 在云电脑上自己点页面，一屏一屏看，能点�
 
 - 系统自带的 `/usr/bin/python3`，版本 3.9 或更高，无需 `pip install`。搜索服务本身只需要这个版本的 Python
 - `curl`（`install.sh` 用它检查服务是否已启动）
-- Google Chrome 或 Microsoft Edge。服务使用单独的隐藏配置。若窗口出现在屏幕上，再登录 [小红书网页](https://www.rednote.com/)。日常使用的浏览器可以继续开着。
+- Google Chrome 或 Microsoft Edge。服务使用单独的隐藏配置。若窗口出现在屏幕上，优先登录 [小红书国内站](https://www.xiaohongshu.com/)。这份配置里如果只有国际站登录，则沿用 [rednote.com](https://www.rednote.com/)。日常使用的浏览器可以继续开着。
 
 若缺少 `/usr/bin/python3`，运行 `./install.sh` 时脚本会提示安装 macOS Command Line Tools（`xcode-select --install`）。
 
 ### Windows
 
 - 从 [python.org](https://www.python.org/downloads/windows/) 安装 Python 3.9 或更高版本，并勾选 py launcher。无需 `pip install`。Windows 不自带 Python。
-- Google Chrome 或 Microsoft Edge。服务使用单独的配置。若窗口出现在屏幕上，再登录 [小红书网页](https://www.rednote.com/)。
+- Google Chrome 或 Microsoft Edge。服务使用单独的配置。若窗口出现在屏幕上，优先登录 [小红书国内站](https://www.xiaohongshu.com/)。这份配置里如果只有国际站登录，则沿用 [rednote.com](https://www.rednote.com/)。
 - PowerShell 5.1。Windows 10 和 Windows 11 已经自带。
 - WebView2 运行库。现在的 Windows 11 和 Edge 已经带了。第一次搜索会把宿主库下载到 `%LOCALAPPDATA%\Grokbot-RedNote`。无需 `pip install`。
 

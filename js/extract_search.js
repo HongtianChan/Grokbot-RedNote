@@ -102,12 +102,21 @@
       });
     });
 
+    const noteAnchorCount = document.querySelectorAll(
+      'a[href*="/explore/"], a[href*="/search_result/"], a[href*="/discovery/item/"]'
+    ).length;
+    const expectedFeed = !!document.querySelector(
+      "section.note-item, .note-item, .feeds-container, .search-layout__main, .feeds-page"
+    );
+
     return JSON.stringify({
       ok: true,
       loginWall,
       pageUrl: location.href,
       pageTitle: document.title,
       count: notes.length,
+      noteAnchorCount,
+      expectedFeed,
       notes
     });
   } catch (err) {

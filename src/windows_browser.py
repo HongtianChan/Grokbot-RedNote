@@ -28,6 +28,8 @@ from urllib.parse import urlparse
 
 from search_query import (
     ChromeError,
+    DOMESTIC_ORIGIN,
+    INTERNATIONAL_ORIGIN,
     JS_APPLY_SEARCH_SORT,
     JS_SEARCH,
     SEARCH_READY_TIMEOUT,
@@ -133,12 +135,39 @@ def pid_from_command_lines(lines: list, profile: str) -> int:
 
 
 def terminate_pid(pid: int) -> None:
+    """Stop one browser process. SIGTERM first, then SIGKILL if it stays up.
+
+    Chrome on macOS keeps running after its last window closes, and this
+    copy has no Dock icon of its own, so the user cannot quit it by hand.
+    """
     if pid <= 0:
         return
     try:
         os.kill(pid, signal.SIGTERM)
     except OSError:
+        return
+    deadline = time.time() + 2
+    while time.time() < deadline:
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return
+        time.sleep(0.1)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
         pass
+
+
+def dedicated_browser_pid(lines: list) -> int:
+    """Pid of this plugin's Chrome or Edge, not the everyday browser."""
+    state = current_state_dir()
+    for kind in ("chrome", "edge"):
+        profile = str(browser_profile_dir(kind, state))
+        pid = pid_from_command_lines(lines, profile)
+        if pid:
+            return pid
+    return 0
 
 
 def should_quit_search_browser(data: dict) -> bool:
@@ -526,8 +555,11 @@ class LiveConnector:
         """Close the page, then quit only the dedicated browser process."""
         self.close()
         profile = self.profile
-        if profile and sys.platform == "win32":
-            terminate_pid(pid_from_command_lines(_windows_pid_command_lines(), profile))
+        lines = _windows_pid_command_lines() if sys.platform == "win32" else []
+        pid = pid_from_command_lines(lines, profile) if profile else 0
+        if pid <= 0 and sys.platform == "win32":
+            pid = dedicated_browser_pid(lines)
+        terminate_pid(pid)
         log_file = self._browser_log
         self._browser_log = None
         if log_file is not None:
@@ -657,6 +689,24 @@ def _port_is_open() -> bool:
             "Port %d is already in use by something other than Chrome or Edge." % DEBUG_PORT
         )
     return True
+
+
+def debugger_has_page() -> bool:
+    """True when the dedicated browser still has a window.
+
+    An empty target list means the user already closed it. The process
+    can still be listening. A failed lookup must not look like that.
+    """
+    try:
+        pages = _http_json("GET", "http://127.0.0.1:%d/json/list" % DEBUG_PORT, timeout=0.6)
+    except (OSError, ValueError):
+        return True
+    if not isinstance(pages, list):
+        return True
+    for page in pages:
+        if isinstance(page, dict) and page.get("type") == "page":
+            return True
+    return False
 
 
 def _profile_command_lines() -> list[str]:
@@ -812,24 +862,102 @@ def pick_existing_page(pages: Any, saved_id: str) -> Optional[dict]:
 
 def logged_in_cookie(cookies: Any) -> bool:
     """True when Xiaohongshu has stored a sign-in cookie in this profile."""
+    return bool(cookie_sites(cookies))
+
+
+def cookie_sites(cookies: Any) -> set:
+    """Which sites already have a web_session in this profile.
+
+    A cookie with no domain still counts as signed in. Domestic is preferred
+    for that case. rednote.com is recorded only from its own domain.
+    """
+    sites = set()
     if not isinstance(cookies, list):
-        return False
+        return sites
     for cookie in cookies:
         if not isinstance(cookie, dict) or cookie.get("name") != _SESSION_COOKIE:
             continue
-        if str(cookie.get("value") or "").strip():
-            return True
-    return False
+        if not str(cookie.get("value") or "").strip():
+            continue
+        domain = str(cookie.get("domain") or "").lower().lstrip(".")
+        if "rednote.com" in domain:
+            sites.add("international")
+        else:
+            sites.add("domestic")
+    return sites
 
 
-def has_login_session(page: Any) -> bool:
+def choose_origin(sites: set) -> str:
+    """Domestic first. The international site is the fallback for a sign-in that lives there."""
+    if "domestic" in sites or "international" not in sites:
+        return DOMESTIC_ORIGIN
+    return INTERNATIONAL_ORIGIN
+
+
+def read_cookie_sites(page: Any) -> set:
     try:
         result = page.call("Network.getCookies", {"urls": list(_SESSION_URLS)})
     except ChromeError:
-        return False
+        return set()
     if not isinstance(result, dict):
-        return False
-    return logged_in_cookie(result.get("cookies"))
+        return set()
+    return cookie_sites(result.get("cookies"))
+
+
+def has_login_session(page: Any) -> bool:
+    return bool(read_cookie_sites(page))
+
+
+STRUCTURE_MESSAGE = "页面结构可能变了"
+
+
+def interpret_retrieval(data: dict) -> dict:
+    """Separate a real empty screen from a page this reader can no longer parse.
+
+    A sign-in wall is not a finished read. Notes collected before sign-in
+    are dropped so they cannot be reported as a completed fetch.
+    """
+    if data.get("loginWall"):
+        data["ok"] = False
+        data["completed"] = False
+        data["loginWall"] = True
+        data["notes"] = []
+        data["count"] = 0
+        data.pop("structureChanged", None)
+        data.pop("structureMessage", None)
+        return data
+    notes = data.get("notes") if isinstance(data.get("notes"), list) else []
+    if notes:
+        data["notes"] = notes
+        data["count"] = len(notes)
+        data["completed"] = True
+        data["structureChanged"] = False
+        return data
+    if data.get("ok") is False or _page_unparsed(data):
+        data["ok"] = False
+        data["structureChanged"] = True
+        data["structureMessage"] = STRUCTURE_MESSAGE
+        data["completed"] = False
+        data["notes"] = []
+        data["count"] = 0
+        return data
+    data["notes"] = []
+    data["count"] = 0
+    data["completed"] = True
+    data["structureChanged"] = False
+    return data
+
+
+def _page_unparsed(data: dict) -> bool:
+    """True when an empty note list is not a feed this reader understands."""
+    anchors = data.get("noteAnchorCount")
+    if isinstance(anchors, int) and anchors > 0:
+        return True
+    expected = data.get("expectedFeed")
+    if expected is False:
+        return True
+    # No feed marker at all: do not treat that silence as "nothing to show".
+    return expected is None
 
 
 def _page_snapshot(page: Any) -> dict:
@@ -855,23 +983,44 @@ def _describe(data: dict, plan: dict, sort_filter: Optional[dict] = None) -> dic
     return data
 
 
+def _require_sign_in(page: Any, plan: dict, sleep: Any, place: Any) -> dict:
+    """Not signed in. One page, then stop. This is not a completed read.
+
+    A sign-in wall already on screen stays put. Otherwise open the domestic
+    site so they can sign in. The search itself waits until the next call.
+    """
+    current = _page_snapshot(page)
+    if not current.get("loginWall"):
+        page.call("Page.navigate", {"url": DOMESTIC_ORIGIN + "/"})
+        wait_until_ready(page, SEARCH_READY_TIMEOUT, 1.0, sleep)
+        try:
+            loaded = execute_js_file(page, JS_SEARCH)
+        except ChromeError:
+            loaded = {"ok": False}
+        current = loaded if isinstance(loaded, dict) else {"ok": False}
+    current["loginWall"] = True
+    current = interpret_retrieval(current)
+    place(page, visible=True)
+    return _describe(current, plan)
+
+
 def run_page_search(page: Any, keyword: str, sort: Optional[str], sleep: Any, place: Any) -> dict:
     """One retrieval on an already connected page. `place` shows or hides that window.
 
     A page that is still on the sign-in wall stays where it is. Navigating
     it away, or hiding it, drops the sign-in the user just finished.
+    Search does not start until this profile has a sign-in cookie.
     """
-    plan = plan_retrieval(keyword, sort)
+    sites = read_cookie_sites(page)
+    plan = plan_retrieval(keyword, sort, choose_origin(sites))
     if plan["mode"] == "search" and not plan["keyword"]:
         raise ChromeError("Type a keyword first")
     try:
         page.call("Page.enable")
     except ChromeError:
         pass
-    current = _page_snapshot(page)
-    if current.get("loginWall") and not has_login_session(page):
-        place(page, visible=True)
-        return _describe(current, plan)
+    if not sites:
+        return _require_sign_in(page, plan, sleep, place)
     url = plan["url"]
     sort = plan["sort"]
     place(page, visible=False)
@@ -892,6 +1041,7 @@ def run_page_search(page: Any, keyword: str, sort: Optional[str], sleep: Any, pl
     data = execute_js_file(page, JS_SEARCH)
     if not isinstance(data, dict):
         raise ChromeError("Unexpected search result")
+    data = interpret_retrieval(data)
     place(page, visible=bool(data.get("loginWall")))
     return _describe(data, plan, sort_filter)
 

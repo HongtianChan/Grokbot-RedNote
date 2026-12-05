@@ -30,8 +30,14 @@ from search_query import (  # noqa: E402
 )
 from note_urls import publicize_payload, resolve_go_location  # noqa: E402
 from platform_host import focus_companion, grok_bot_pid, host_has_quit  # noqa: E402
-from rate_limit import RateLimitError, consume_search, set_cli_dev, status_payload  # noqa: E402
-from windows_browser import _port_is_open  # noqa: E402
+from rate_limit import (  # noqa: E402
+    RateLimitError,
+    consume_search,
+    release_search,
+    set_cli_dev,
+    status_payload,
+)
+from windows_browser import _port_is_open, debugger_has_page  # noqa: E402
 
 if sys.platform == "win32":
     from windows_browser import WindowsChromeSession as ChromeSession  # noqa: E402
@@ -40,7 +46,6 @@ else:
 
 SERVICE_HOST = "127.0.0.1"
 SERVICE_PORT = 18765
-SEARCH_NOTE_CAP = 20
 IDLE_EXIT_SECONDS = 5 * 60
 # A QR or SMS sign-in can sit there for minutes. Past this, nobody is
 # coming back, so the browser is released instead of running all day.
@@ -172,6 +177,13 @@ def service_should_exit(
     return (now - last_touch) >= idle_after
 
 
+def windowless_browser_should_quit(busy: bool, port_open: bool, has_page: bool) -> bool:
+    """The last window is gone, but the dedicated browser process is still up."""
+    if busy or not port_open:
+        return False
+    return not has_page
+
+
 def host_quit_should_stop(host_quit: bool, reading: bool) -> bool:
     """Grok Bot leaving stops the service, unless a note window is still open."""
     if reading:
@@ -204,11 +216,22 @@ def _sign_in_browser_open() -> bool:
         return False
 
 
+def _page_still_open(port_open: bool) -> bool:
+    """A failed lookup is treated as still open, so a blip does not kill the browser."""
+    if not port_open:
+        return False
+    try:
+        return debugger_has_page()
+    except ChromeError:
+        return True
+
+
 def _release_owned_browser() -> None:
-    # A sign-in window is visible and closable. Leaving it lets the
-    # sign-in finish after this process has exited.
-    if _login_holding():
-        return
+    """Quit the dedicated browser. Its sign-in stays in the profile directory.
+
+    Leaving the process running after this service exits is what made the
+    window unclosable: no window left, and no Dock icon of its own.
+    """
     _session.quit_browser()
 
 
@@ -261,6 +284,12 @@ def _idle_watch(server: ThreadingHTTPServer) -> None:
         time.sleep(1)
         now = time.monotonic()
         browser_open = _sign_in_browser_open()
+        # Closing the window does not quit Chrome. Release that process.
+        if windowless_browser_should_quit(_is_busy(), browser_open, _page_still_open(browser_open)):
+            _set_login_hold(False)
+            _set_note_hold(False)
+            _session.quit_browser()
+            browser_open = _sign_in_browser_open()
         # The user closed the window. Nothing is waiting on it.
         if _note_holding() and not browser_open:
             _set_note_hold(False)
@@ -488,16 +517,27 @@ def _run_search(keyword: str, sort: Optional[str] = None) -> dict:
     data["query"] = original
     data["keyword"] = plan["keyword"]
     data["retrieval"] = plan["mode"]
-    data["stopped"] = True
-    data["stop"] = "first_screen"
-    data["cap"] = SEARCH_NOTE_CAP
     data = publicize_payload(data)
+    if data.get("loginWall") or data.get("structureChanged"):
+        data["notes"] = []
+        data["count"] = 0
+        data["stopped"] = True
+        data["completed"] = False
+        if data.get("loginWall"):
+            data["stop"] = "login_required"
+        else:
+            data["stop"] = "page_structure"
+            data["structureMessage"] = "页面结构可能变了"
+        return data
     notes = data.get("notes") if isinstance(data.get("notes"), list) else []
     notes = attach_likes_count(notes)
     if sort_key == "likes":
         notes = sort_notes_by_likes(notes)
-    data["notes"] = notes[:SEARCH_NOTE_CAP]
+    data["notes"] = notes
     data["count"] = len(data["notes"])
+    data["stopped"] = True
+    data["stop"] = "first_screen"
+    data["completed"] = True
     if sort_key:
         data["sort"] = sort_key
     _remember_results(data)
@@ -586,7 +626,6 @@ class LocalHandler(BaseHTTPRequestHandler):
                     "ok": True,
                     "service": "Grokbot-RedNote",
                     "host": SERVICE_HOST,
-                    "search_note_cap": SEARCH_NOTE_CAP,
                     **status_payload(),
                 })
             if path == "/status":
@@ -613,6 +652,8 @@ class LocalHandler(BaseHTTPRequestHandler):
                     raw_sort = raw_sort.strip() or None
                 consume_search()
                 data = _run_search(keyword, sort=raw_sort)
+                if data.get("loginWall"):
+                    release_search()
                 _set_error("")
                 return self._send(200, data)
             return self._send(404, {"ok": False, "error": "Unknown route"})

@@ -91,13 +91,16 @@ class HiddenLaunchTests(unittest.TestCase):
 
 
 class _Page:
-    def __init__(self, payload):
+    def __init__(self, payload, cookies=None):
         self.calls = []
         self.payload = payload
+        self.cookies = cookies
 
     def call(self, method, params=None, timeout=30):
         params = params or {}
         self.calls.append((method, params))
+        if method == "Network.getCookies":
+            return {"cookies": self.cookies or []}
         if method == "Runtime.evaluate":
             expr = params.get("expression") or ""
             if expr == "document.readyState":
@@ -132,8 +135,8 @@ class _SequencedPage(_Page):
 
 
 class _Connector:
-    def __init__(self, payload=None, page=None):
-        self.page = page if page is not None else _Page(payload)
+    def __init__(self, payload=None, page=None, cookies=None):
+        self.page = page if page is not None else _Page(payload, cookies=cookies)
         self.closed = False
         self.quit = False
 
@@ -149,10 +152,13 @@ class _Connector:
 
 class SessionTests(unittest.TestCase):
     def test_search_hides_the_browser_and_skips_onscreen_bounds(self):
-        connector = _Connector({
-            "ok": True,
-            "notes": [{"title": "补光", "url": "https://www.rednote.com/explore/abc"}],
-        })
+        connector = _Connector(
+            {
+                "ok": True,
+                "notes": [{"title": "补光", "url": "https://www.rednote.com/explore/abc"}],
+            },
+            cookies=[{"name": "web_session", "value": "session-1", "domain": ".xiaohongshu.com"}],
+        )
         shown = []
         session = ChromeSession(
             connector=connector,
@@ -193,7 +199,6 @@ class SessionTests(unittest.TestCase):
     def test_session_cookie_searches_the_open_window(self):
         page = _SequencedPage(
             [
-                {"ok": True, "loginWall": True, "notes": []},
                 {"ok": True, "notes": [{"title": "补光", "url": "https://www.rednote.com/explore/abc"}]},
             ],
             cookies=[{"name": "web_session", "value": "session-1"}],

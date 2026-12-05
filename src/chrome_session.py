@@ -35,6 +35,7 @@ from windows_browser import (
     pid_from_command_lines,
     run_page_search,
     should_quit_search_browser,
+    dedicated_browser_pid,
     terminate_pid,
 )
 
@@ -208,9 +209,16 @@ class MacConnector:
         self._save_target("")
 
     def quit_browser(self) -> None:
-        """Close the page, then quit only this profile's browser."""
+        """Close the page, then quit only this profile's browser.
+
+        The sign-in stays in the profile directory. The process itself has
+        to exit: after the last window closes, this Chrome has nothing the
+        user can click to quit it.
+        """
         self.close()
         pid = self.pid or browser_pid(self.profile)
+        if pid <= 0:
+            pid = dedicated_browser_pid(_mac_pid_lines())
         self.pid = 0
         terminate_pid(pid)
 

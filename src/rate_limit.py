@@ -227,6 +227,21 @@ def status_payload() -> dict[str, Any]:
     return info
 
 
+def release_search() -> None:
+    """Give back a slot when the call was not a completed retrieval.
+
+    A sign-in wall is not a finished search. The daily count should not
+    treat it as one.
+    """
+    with _LOCK:
+        state = load_state()
+        used = int(state["searches"])
+        if used <= 0:
+            return
+        state["searches"] = used - 1
+        save_state(state)
+
+
 def consume_search() -> dict[str, Any]:
     """Use one search slot, or raise RateLimitError if the daily cap is already hit."""
     with _LOCK:

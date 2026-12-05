@@ -16,18 +16,22 @@ if str(SRC) not in sys.path:
 from search_query import ChromeError  # noqa: E402
 from windows_browser import (  # noqa: E402
     DEBUG_PORT,
+    STRUCTURE_MESSAGE,
+    WindowsChromeSession,
     browser_profile_dir,
     choose_browser,
+    choose_origin,
     chrome_candidates,
+    cookie_sites,
     decode_server_frames,
     decide_launch,
     edge_candidates,
     encode_client_frame,
+    interpret_retrieval,
     logged_in_cookie,
     pick_existing_page,
     progid_kind,
     value_from_evaluate,
-    WindowsChromeSession,
 )
 
 
@@ -138,12 +142,17 @@ class EvaluateTests(unittest.TestCase):
 
 
 class _Page:
-    def __init__(self):
+    def __init__(self, cookies=None):
         self.calls = []
+        if cookies is None:
+            cookies = [{"name": "web_session", "value": "abc", "domain": ".xiaohongshu.com"}]
+        self.cookies = cookies
 
     def call(self, method, params=None, timeout=30):
         params = params or {}
         self.calls.append((method, params))
+        if method == "Network.getCookies":
+            return {"cookies": self.cookies}
         if method == "Runtime.evaluate":
             expr = params.get("expression") or ""
             if expr == "document.readyState":
@@ -189,6 +198,7 @@ class SessionTests(unittest.TestCase):
             if method == "Page.navigate"
         ]
         self.assertEqual(len(navigations), 1)
+        self.assertTrue(navigations[0].startswith("https://www.xiaohongshu.com/search_result?"))
         self.assertIn("keyword=%E8%A1%A5%E5%85%89", navigations[0])
         self.assertIn("sort=popularity_descending", navigations[0])
         self.assertEqual(data["notes"][0]["title"], "补光")
@@ -210,7 +220,7 @@ class SessionTests(unittest.TestCase):
             for method, params in connector.page.calls
             if method == "Runtime.evaluate"
         ]
-        self.assertEqual(urls, ["https://www.rednote.com/explore"])
+        self.assertEqual(urls, ["https://www.xiaohongshu.com/explore"])
         self.assertEqual(data["retrieval"], "browse")
         self.assertFalse(any("最多点赞" in expr for expr in expressions))
 
@@ -230,6 +240,35 @@ class SessionTests(unittest.TestCase):
         ]
         self.assertNotIn("popularity_descending", urls[0])
         self.assertFalse(any("最多点赞" in expr for expr in expressions))
+
+    def test_missing_login_is_not_a_completed_read(self):
+        connector = _Connector()
+        connector.page = _Page(cookies=[])
+        session = WindowsChromeSession(connector=connector, sleep=lambda _seconds: None)
+        data = session.search("补光")
+        self.assertTrue(data["loginWall"])
+        self.assertFalse(data["completed"])
+        self.assertIn("already on screen", data["sign_in"])
+        self.assertEqual(data["notes"], [])
+        self.assertFalse(connector.quit)
+        navigations = [
+            params.get("url")
+            for method, params in connector.page.calls
+            if method == "Page.navigate"
+        ]
+        self.assertEqual(navigations, ["https://www.xiaohongshu.com/"])
+
+    def test_international_sign_in_is_reused(self):
+        connector = _Connector()
+        connector.page = _Page(cookies=[{"name": "web_session", "value": "abc", "domain": ".rednote.com"}])
+        session = WindowsChromeSession(connector=connector, sleep=lambda _seconds: None)
+        session.search("补光")
+        navigations = [
+            params.get("url")
+            for method, params in connector.page.calls
+            if method == "Page.navigate"
+        ]
+        self.assertTrue(navigations[0].startswith("https://www.rednote.com/search_result?"))
 
     def test_close_window_closes_the_page(self):
         connector = _Connector()
@@ -286,6 +325,38 @@ class OpenPageTests(unittest.TestCase):
         self.assertFalse(logged_in_cookie([{"name": "web_session", "value": ""}]))
         self.assertFalse(logged_in_cookie([{"name": "a1", "value": "abc"}]))
         self.assertFalse(logged_in_cookie(None))
+
+    def test_origin_prefers_domestic_and_keeps_an_international_sign_in(self):
+        self.assertEqual(cookie_sites([
+            {"name": "web_session", "value": "abc", "domain": ".xiaohongshu.com"},
+            {"name": "web_session", "value": "xyz", "domain": ".rednote.com"},
+        ]), {"domestic", "international"})
+        self.assertEqual(choose_origin({"domestic", "international"}), "https://www.xiaohongshu.com")
+        self.assertEqual(choose_origin({"international"}), "https://www.rednote.com")
+        self.assertEqual(choose_origin(set()), "https://www.xiaohongshu.com")
+
+    def test_empty_unparsed_page_is_not_an_empty_result(self):
+        data = interpret_retrieval({"ok": True, "notes": [], "expectedFeed": False, "noteAnchorCount": 0})
+        self.assertTrue(data["structureChanged"])
+        self.assertEqual(data["structureMessage"], STRUCTURE_MESSAGE)
+        self.assertFalse(data["completed"])
+        self.assertEqual(data["notes"], [])
+
+    def test_known_feed_with_no_cards_stays_empty(self):
+        data = interpret_retrieval({"ok": True, "notes": [], "expectedFeed": True, "noteAnchorCount": 0})
+        self.assertFalse(data["structureChanged"])
+        self.assertTrue(data["completed"])
+        self.assertEqual(data["count"], 0)
+
+    def test_sign_in_wall_drops_any_notes(self):
+        data = interpret_retrieval({
+            "ok": True,
+            "loginWall": True,
+            "notes": [{"title": "补光"}],
+        })
+        self.assertTrue(data["loginWall"])
+        self.assertFalse(data["completed"])
+        self.assertEqual(data["notes"], [])
 
 
 class LaunchArgsTests(unittest.TestCase):

@@ -11,11 +11,14 @@ ROOT = Path(__file__).resolve().parent.parent
 JS_SEARCH = ROOT / "js" / "extract_search.js"
 JS_APPLY_SEARCH_SORT = ROOT / "js" / "apply_search_sort.js"
 
+# Domestic site first. rednote.com is only for a profile already signed in there.
+DOMESTIC_ORIGIN = "https://www.xiaohongshu.com"
+INTERNATIONAL_ORIGIN = "https://www.rednote.com"
 SEARCH_URL = (
-    "https://www.rednote.com/search_result?keyword={keyword}"
+    DOMESTIC_ORIGIN + "/search_result?keyword={keyword}"
     "&source=web_search_result_notes"
 )
-BROWSE_URL = "https://www.rednote.com/explore"
+BROWSE_URL = DOMESTIC_ORIGIN + "/explore"
 # Whole-request phrases that mean "what is hot", not a subject to type into search.
 _BROWSE_TOPICS = {
     "今日热点",
@@ -122,30 +125,43 @@ def is_browse_request(keyword: str) -> bool:
     return False
 
 
-def plan_retrieval(keyword: str, sort: Optional[str] = None) -> dict:
+def plan_retrieval(keyword: str, sort: Optional[str] = None, origin: Optional[str] = None) -> dict:
     """Choose a page. Browse never puts the user's words into the search box."""
     text = (keyword or "").strip()
     sort_key = normalize_search_sort(sort)
     if is_browse_request(text):
         return {
             "mode": "browse",
-            "url": BROWSE_URL,
+            "url": browse_url(origin),
             "keyword": text,
             "sort": "likes",
         }
     return {
         "mode": "search",
-        "url": build_search_url(text, sort),
+        "url": build_search_url(text, sort, origin),
         "keyword": text,
         "sort": sort_key,
     }
 
 
-def build_search_url(keyword: str, sort: Optional[str] = None) -> str:
-    url = SEARCH_URL.format(keyword=quote(keyword, safe=""))
+def browse_url(origin: Optional[str] = None) -> str:
+    return _origin(origin) + "/explore"
+
+
+def build_search_url(keyword: str, sort: Optional[str] = None, origin: Optional[str] = None) -> str:
+    url = (
+        _origin(origin)
+        + "/search_result?keyword="
+        + quote(keyword, safe="")
+        + "&source=web_search_result_notes"
+    )
     if normalize_search_sort(sort) == "likes":
         return url + "&sort=" + SEARCH_SORT_LIKES_PARAM
     return url
+
+
+def _origin(origin: Optional[str]) -> str:
+    return (origin or DOMESTIC_ORIGIN).rstrip("/")
 
 
 def parse_likes_count(value) -> Optional[int]:

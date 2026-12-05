@@ -133,6 +133,13 @@ class RateLimitTests(unittest.TestCase):
         self.assertTrue(remaining["unlimited"])
         self.assertFalse(remaining["limit_reached"])
 
+    def test_release_gives_back_an_unfinished_search(self) -> None:
+        rate_limit.consume_search()
+        rate_limit.release_search()
+        self.assertEqual(rate_limit.remaining()["searches_used"], 0)
+        rate_limit.release_search()
+        self.assertEqual(rate_limit.remaining()["searches_used"], 0)
+
     def test_dev_flag_is_unlimited(self) -> None:
         rate_limit.set_cli_dev(True)
         self.assertTrue(rate_limit.dev_mode_enabled())

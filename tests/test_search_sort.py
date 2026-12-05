@@ -15,6 +15,8 @@ if str(SRC) not in sys.path:
 
 from search_query import (  # noqa: E402
     BROWSE_URL,
+    DOMESTIC_ORIGIN,
+    INTERNATIONAL_ORIGIN,
     SEARCH_SORT_LIKES_PARAM,
     SEARCH_URL,
     build_search_url,
@@ -46,7 +48,7 @@ class BuildSearchUrlTests(unittest.TestCase):
         self.assertEqual(query["keyword"], ["关键词"])
         self.assertEqual(query["source"], ["web_search_result_notes"])
         self.assertEqual(query["sort"], [SEARCH_SORT_LIKES_PARAM])
-        self.assertTrue(url.startswith("https://www.rednote.com/search_result?"))
+        self.assertTrue(url.startswith(DOMESTIC_ORIGIN + "/search_result?"))
         self.assertTrue(url.startswith(SEARCH_URL.format(keyword="%E5%85%B3%E9%94%AE%E8%AF%8D")))
 
     def test_comprehensive_omits_sort_param(self):
@@ -61,7 +63,12 @@ class BuildSearchUrlTests(unittest.TestCase):
         self.assertEqual(query["keyword"], ["hello"])
         self.assertEqual(query["source"], ["web_search_result_notes"])
         self.assertEqual(query["sort"], [SEARCH_SORT_LIKES_PARAM])
-        self.assertTrue(url.startswith("https://www.rednote.com/search_result?"))
+        self.assertTrue(url.startswith(DOMESTIC_ORIGIN + "/search_result?"))
+
+    def test_international_origin_is_the_fallback_host(self):
+        url = build_search_url("关键词", origin=INTERNATIONAL_ORIGIN)
+        self.assertTrue(url.startswith(INTERNATIONAL_ORIGIN + "/search_result?"))
+        self.assertEqual(plan_retrieval("今日热点", origin=INTERNATIONAL_ORIGIN)["url"], INTERNATIONAL_ORIGIN + "/explore")
 
 
 class RetrievalPlanTests(unittest.TestCase):
