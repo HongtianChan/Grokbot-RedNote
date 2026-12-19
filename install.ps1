@@ -6,7 +6,6 @@ $ErrorActionPreference = "Stop"
 
 $Root = $PSScriptRoot
 $TaskName = "Grokbot-RedNote"
-$Runner = Join-Path $Root "windows\run-service.cmd"
 $ServiceScript = Join-Path $Root "src\grokbot_rednote.py"
 
 function Fail([string]$Message) {
@@ -16,9 +15,6 @@ function Fail([string]$Message) {
 
 if (-not (Test-Path -LiteralPath $ServiceScript)) {
   Fail "cannot find $ServiceScript. Run this script from a complete project checkout."
-}
-if (-not (Test-Path -LiteralPath $Runner)) {
-  Fail "cannot find $Runner."
 }
 
 $py = Get-Command py -ErrorAction SilentlyContinue

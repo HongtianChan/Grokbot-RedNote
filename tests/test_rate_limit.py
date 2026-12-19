@@ -168,8 +168,6 @@ class RateLimitTests(unittest.TestCase):
     def test_default_without_flags_is_ten(self) -> None:
         self.assertEqual(rate_limit.current_tier(), "free")
         self.assertEqual(rate_limit.search_cap(), 10)
-        # A git checkout of the public repo must still be capped; .git is not dev mode.
-        self.assertTrue((Path(__file__).resolve().parents[1] / ".git").is_dir())
         self.assertFalse(rate_limit.dev_mode_enabled())
 
     def test_dev_env_is_unlimited(self) -> None:

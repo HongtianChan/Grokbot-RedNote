@@ -199,13 +199,16 @@ On success, it returns note titles and links. To read the signed-in account's ow
 
 ## Codex
 
-For a new local installation, open `dist/codex` in the Codex desktop app and install Grokbot-RedNote from its marketplace. Its catalog points to `./grokbot-rednote` inside that directory. The repository root also has a development marketplace with the same name. If you already registered the root, keep that registration; its `.agents/plugins/marketplace.json` plugin `source.path` now points to `./dist/codex/grokbot-rednote`, so refreshing installs the clean copy. Do not register both.
+Before installing from source, run `python3 scripts/build_plugins.py` from the repository root (Windows: `py -3 scripts/build_plugins.py`). This generates `dist/` locally. After updating the source, rebuild before refreshing or reinstalling the plugin.
 
-Run `python3 -B scripts/build_plugins.py` after changing runtime files or documentation. Update the file list there for new dependencies and ship both refreshed distributions with the source. For a new command-line installation, run these commands locally from the repository root.
+Open `dist/codex` in the Codex desktop app and install Grokbot-RedNote from its marketplace. If you already registered the repository root, refresh that marketplace after building. It points to `./dist/codex/grokbot-rednote`, so register only one marketplace.
+
+For a first-time command-line installation, run these commands from the repository root.
 
 **macOS**
 
 ```sh
+python3 scripts/build_plugins.py
 codex plugin marketplace add "$PWD/dist/codex" --json
 codex plugin add grokbot-rednote@grokbot-rednote --json
 ```
@@ -213,6 +216,7 @@ codex plugin add grokbot-rednote@grokbot-rednote --json
 **Windows PowerShell**
 
 ```powershell
+py -3 scripts/build_plugins.py
 codex plugin marketplace add "$($PWD.Path)/dist/codex" --json
 codex plugin add grokbot-rednote@grokbot-rednote --json
 ```
@@ -227,7 +231,9 @@ Grokbot-RedNote is available on WorkBuddy as **bobo Notes (bobo笔记插件)**.
 
 **[Get bobo Notes on WorkBuddy](https://www.workbuddy.cn/share/asset?shareCode=NTIPQsIbmvNNpIuOo9qEWH&sig=f3yp8cGaxwD_l8Uc)**
 
-If the link doesn't work, search for “bobo笔记插件” on WorkBuddy's Skills page and check that the skill ID is `os_68b88a816b326910`. If you have a local build, you can also import `dist/workbuddy/grokbot-rednote-search.zip` manually.
+If the link doesn't work, search for “bobo笔记插件” on WorkBuddy's Skills page and check that the skill ID is `os_68b88a816b326910`.
+
+For a manual ZIP import, run `python3 scripts/build_plugins.py` from the repository root (Windows: `py -3 scripts/build_plugins.py`), then import the resulting `dist/workbuddy/grokbot-rednote-search.zip`.
 
 ### Getting started
 

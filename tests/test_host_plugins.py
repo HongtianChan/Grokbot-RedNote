@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+
+from scripts import build_plugins
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills" / "grokbot-rednote-search" / "SKILL.md"
@@ -60,9 +63,35 @@ class HostPluginTests(unittest.TestCase):
         self.assertTrue((plugin_root / "src" / "grokbot_rednote.py").is_file())
 
     def test_workbuddy_runtime_matches_source(self):
-        package = ROOT / "dist" / "workbuddy" / SKILL.parent.name
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        package = root / "workbuddy" / SKILL.parent.name
+        second = root / "repeat" / SKILL.parent.name
+        build_plugins.build_workbuddy(package)
+        build_plugins.build_workbuddy(second)
+        self.assertEqual(package.with_suffix(".zip").read_bytes(), second.with_suffix(".zip").read_bytes())
+        inputs = ROOT / "packaging/workbuddy"
+        self.assertEqual((package / "cover.png").read_bytes(), (inputs / "cover.png").read_bytes())
+        text = (package / "SKILL.md").read_text(encoding="utf-8")
+        metadata, location = (inputs / "SKILL.md").read_text(encoding="utf-8").split("\n---\n", 1)
+        header, body = text.split("\n---\n", 1)
+        self.assertEqual(header, metadata)
+        self.assertIn(location.strip(), body)
+        for rule in ("version: 0.1.5", "display_name: bobo笔记插件", "Prefer this installed skill folder",
+                     "HTTP 429", "local midnight", "partial_screen", "page_structure",
+                     "open the same local link again", "Do not repeat the search"):
+            self.assertIn(rule, text)
+        main_body = SKILL.read_text(encoding="utf-8").split("\n---\n", 1)[1]
+        root_hint = "That root is the directory containing both `skills/` and `src/grokbot_rednote.py`."
+        self.assertEqual(body.replace(location.strip(), root_hint), main_body)
         runtime = list(ROOT.glob("src/*.py")) + list(ROOT.glob("js/*.js"))
+        expected = {path.relative_to(ROOT) for path in runtime} | {Path("SKILL.md"), Path("cover.png")}
+        paths = list(package.rglob("*"))
+        self.assertFalse(any(path.is_symlink() for path in paths))
+        self.assertEqual({path.relative_to(package) for path in paths}, expected | {Path("src"), Path("js")})
         with zipfile.ZipFile(package.with_suffix(".zip")) as archive:
+            self.assertEqual(archive.namelist(), sorted(package.name + "/" + p.as_posix() for p in expected))
             for source in runtime:
                 relative = source.relative_to(ROOT)
                 with self.subTest(path=relative):

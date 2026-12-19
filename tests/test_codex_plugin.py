@@ -4,11 +4,11 @@
 from __future__ import annotations
 
 import json
-import unittest
 import tempfile
+import unittest
+from pathlib import Path
 
 from scripts import build_plugins
-from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -48,6 +48,13 @@ class CodexPluginTests(unittest.TestCase):
         self.assertTrue(logo.is_file())
         self.assertTrue(icon.is_file())
 
+    def build_marketplace(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        build_plugins.build_codex(root / "dist/codex")
+        return root
+
     def test_marketplace_loads_this_repository(self):
         marketplace = load_json(ROOT / ".agents" / "plugins" / "marketplace.json")
         self.assertEqual(marketplace["name"], "grokbot-rednote")
@@ -56,13 +63,13 @@ class CodexPluginTests(unittest.TestCase):
         self.assertEqual(entry["source"]["source"], "local")
         self.assertEqual(entry["policy"]["installation"], "AVAILABLE")
         self.assertEqual(entry["policy"]["authentication"], "ON_INSTALL")
-        plugin_root = (ROOT / entry["source"]["path"]).resolve()
-        self.assertIn(plugin_root, (ROOT, ROOT / "dist/codex/grokbot-rednote"))
+        self.assertEqual(entry["source"]["path"], "./dist/codex/grokbot-rednote")
+        plugin_root = self.build_marketplace() / entry["source"]["path"]
         self.assertTrue((plugin_root / ".codex-plugin" / "plugin.json").is_file())
         self.assertTrue((plugin_root / "src" / "grokbot_rednote.py").is_file())
 
     def test_clean_marketplace_is_reproducible(self):
-        folder = ROOT / "dist/codex"
+        folder = self.build_marketplace() / "dist/codex"
         source = load_json(folder / build_plugins.CATALOG)["plugins"][0]["source"]
         self.assertEqual(source, {"source": "local", "path": "./grokbot-rednote"})
         plugin = (folder / source["path"]).resolve()
@@ -75,13 +82,13 @@ class CodexPluginTests(unittest.TestCase):
             files = {}
             for path in root.rglob("*"):
                 self.assertFalse(path.is_symlink())
+                self.assertNotIn(path.name, {".git", "local", "promo", ".superpowers", "__pycache__", "docs"})
                 if path.is_file():
                     files[path.relative_to(root)] = path.read_bytes()
             return files
 
-        with tempfile.TemporaryDirectory() as tmp:
-            destination = Path(tmp).resolve()
-            build_plugins.build_codex(destination)
-            self.assertEqual(contents(folder), contents(destination))
+        self.assertEqual(contents(folder), contents(self.build_marketplace() / "dist/codex"))
+        self.assertEqual(set(contents(folder)), {build_plugins.CATALOG} |
+                         {Path(plugin.name) / name for name in build_plugins.CODEX})
         self.assertEqual(contents(plugin), {Path(name): (ROOT / name).read_bytes()
                                             for name in build_plugins.CODEX})

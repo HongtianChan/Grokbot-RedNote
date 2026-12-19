@@ -184,13 +184,16 @@ curl -G 'http://127.0.0.1:18765/search' --data-urlencode 'q=关键词' --data-ur
 
 ## Codex
 
-首次本地安装时，用 Codex 桌面版打开 `dist/codex`，从该目录的市场安装 Grokbot-RedNote。市场指向目录内的 `./grokbot-rednote`。仓库根目录也有同名的开发市场。若已登记根目录，请保留原登记。根目录 `.agents/plugins/marketplace.json` 中插件的 `source.path` 现已指向 `./dist/codex/grokbot-rednote`，刷新后安装的是干净副本，不要重复登记。
+从源码安装前，先在仓库根目录运行 `python3 scripts/build_plugins.py`（Windows 用 `py -3 scripts/build_plugins.py`）。脚本会在本地生成 `dist/`。更新源码后，请重新构建，再刷新或重装插件。
 
-修改运行文件或文档后，运行 `python3 -B scripts/build_plugins.py`。如有新增依赖，请更新脚本中的文件清单，并随源码一起发布两个更新后的分发包。首次通过命令行安装时，在本机仓库根目录运行以下命令。
+用 Codex 桌面版打开 `dist/codex`，从该目录的市场安装 Grokbot-RedNote。如果已登记仓库根目录的开发市场，构建后直接刷新即可。它指向 `./dist/codex/grokbot-rednote`，无需重复登记。
+
+首次通过命令行安装时，在仓库根目录运行以下命令。
 
 **macOS**
 
 ```sh
+python3 scripts/build_plugins.py
 codex plugin marketplace add "$PWD/dist/codex" --json
 codex plugin add grokbot-rednote@grokbot-rednote --json
 ```
@@ -198,6 +201,7 @@ codex plugin add grokbot-rednote@grokbot-rednote --json
 **Windows PowerShell**
 
 ```powershell
+py -3 scripts/build_plugins.py
 codex plugin marketplace add "$($PWD.Path)/dist/codex" --json
 codex plugin add grokbot-rednote@grokbot-rednote --json
 ```
@@ -212,7 +216,9 @@ Grokbot-RedNote 在 WorkBuddy 上以「bobo笔记插件」发布。
 
 **[在 WorkBuddy 中获取 bobo笔记插件](https://www.workbuddy.cn/share/asset?shareCode=NTIPQsIbmvNNpIuOo9qEWH&sig=f3yp8cGaxwD_l8Uc)**
 
-如果链接失效，可在 WorkBuddy 的技能页搜索「bobo笔记插件」，核对技能 ID 是否为 `os_68b88a816b326910`。如果已在本地打包，也可以手动导入 `dist/workbuddy/grokbot-rednote-search.zip`。
+如果链接失效，可在 WorkBuddy 的技能页搜索「bobo笔记插件」，核对技能 ID 是否为 `os_68b88a816b326910`。
+
+如需手动导入 ZIP，在仓库根目录运行 `python3 scripts/build_plugins.py`（Windows 用 `py -3 scripts/build_plugins.py`），然后导入本地生成的 `dist/workbuddy/grokbot-rednote-search.zip`。
 
 ### 开始使用
 
