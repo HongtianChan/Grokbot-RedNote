@@ -46,7 +46,7 @@ Grokbot-RedNote is a plugin for Grok Bot. It searches Xiaohongshu in a signed-in
 
 The public repo allows 10 searches a day.
 
-## Questions
+## FAQ
 
 ### Can this affect the account?
 
