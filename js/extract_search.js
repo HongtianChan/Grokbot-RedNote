@@ -2,16 +2,28 @@
   try {
     const loginWall = detectLoginWall();
     const seen = new Set();
+    const linkedIds = new Set();
     const notes = [];
+    let noteAnchorCount = 0;
     const textOf = (el) => (el ? (el.innerText || el.textContent || "").trim() : "");
 
     const idFromHref = (href) => {
       if (!href || typeof href !== "string") return null;
-      if (/\/user\/profile\//.test(href)) return null;
-      const m =
-        href.match(/\/explore\/([0-9a-z]+)/i) ||
-        href.match(/\/discovery\/item\/([0-9a-z]+)/i) ||
-        href.match(/\/search_result\/([0-9a-z]{16,})/i);
+      let path = "";
+      try {
+        path = new URL(href, location.href).pathname || "";
+      } catch (err) {
+        return null;
+      }
+      // A profile page links each note as /user/profile/{user}/{note}.
+      // /user/profile/{user} alone is the person, not a note.
+      const profileNote = path.match(/\/user\/profile\/[0-9a-zA-Z]{16,}\/([0-9a-zA-Z]{16,})\/?$/i);
+      const direct =
+        path.match(/\/explore\/([0-9a-zA-Z]+)/i) ||
+        path.match(/\/discovery\/item\/([0-9a-zA-Z]+)/i) ||
+        path.match(/\/note\/([0-9a-zA-Z]{16,})/i) ||
+        path.match(/\/search_result\/([0-9a-zA-Z]{16,})/i);
+      const m = profileNote || direct;
       if (!m) return null;
       return { id: m[1], url: href };
     };
@@ -25,7 +37,8 @@
     };
 
     const looksLikeCount = (s) =>
-      /^[\d.]+[万wW万+]?\+?$/.test(s) || /^(赞|收藏|评论)\s*[\d.]+/.test(s);
+      /^(?:点赞|赞)?\s*\d+(?:,\d{3})*(?:\.\d+)?\s*[万萬wWkK]?\+?$/.test(s);
+    const otherCount = (s) => /^(?:收藏|评论)\s*\d/.test(s);
 
     const looksLikeDate = (s) => {
       const t = String(s || "").trim();
@@ -40,17 +53,19 @@
       );
     };
 
+    const inScreen = (element) => {
+      if (typeof libraryRead !== "undefined" && libraryRead) return true;
+      if (typeof window === "undefined") return true;
+      const r = element.getBoundingClientRect();
+      if (r.bottom <= r.top || r.right <= r.left || r.bottom <= 0 || r.right <= 0 ||
+          r.top >= window.innerHeight || r.left >= window.innerWidth) return false;
+      const style = window.getComputedStyle(element);
+      return style.visibility === "visible" && style.opacity !== "0";
+    };
+
     document.querySelectorAll("a[href]").forEach((a) => {
       const parsed = idFromHref(a.href);
       if (!parsed) return;
-      if (seen.has(parsed.id)) {
-        const existing = notes.find((n) => n.id === parsed.id);
-        if (existing && /xsec_token=/.test(parsed.url) && !/xsec_token=/.test(existing.url)) {
-          existing.url = parsed.url;
-        }
-        return;
-      }
-
       let card = a.closest("section.note-item") || a.closest("section") || a.closest("li") || a.closest("article");
       if (!card) {
         let p = a.parentElement;
@@ -66,15 +81,29 @@
         }
       }
       card = card || a;
+      if (!inScreen(card)) return;
+      noteAnchorCount += 1;
+      linkedIds.add(parsed.id);
+      if (seen.has(parsed.id)) {
+        const existing = notes.find((n) => n.id === parsed.id);
+        if (existing && /xsec_token=/.test(parsed.url) && !/xsec_token=/.test(existing.url)) {
+          existing.url = parsed.url;
+        }
+        return;
+      }
 
       let title = textOf(card.querySelector(".footer .title, .title"));
       let author = textOf(card.querySelector(".name-time-wrapper .name, a.author .name, .footer .name"))
         .split("\n")[0]
         .trim();
-      let likes = textOf(card.querySelector(".like-wrapper .count, .footer span.count, .count"));
+      const count = card.querySelector(".like-wrapper .count") || card.querySelector(".footer span.count, .count");
+      let likes = textOf(count);
+      if (otherCount(likes) || (count && count.closest && count.closest(".collect-wrapper, .comment-wrapper"))) {
+        likes = "";
+      }
 
       if (!title || !author || !likes) {
-        const lines = visibleText(card);
+        const lines = visibleText(card).filter((line) => !otherCount(line));
         for (const line of lines) {
           if (!title && line.length >= 2 && !looksLikeCount(line) && !looksLikeDate(line) && line.length < 200) {
             title = line;
@@ -90,6 +119,15 @@
         }
       }
       if (!title) title = (a.getAttribute("title") || a.innerText || "").trim().split("\n")[0];
+      if (!title && a.getAttribute) {
+        title = String(a.getAttribute("aria-label") || "").trim().split("\n")[0];
+      }
+      if (!title && card.querySelector) {
+        const img = card.querySelector("img");
+        if (img && img.getAttribute) {
+          title = String(img.getAttribute("alt") || "").trim().split("\n")[0];
+        }
+      }
       if (!title) return;
 
       seen.add(parsed.id);
@@ -102,9 +140,17 @@
       });
     });
 
-    const noteAnchorCount = document.querySelectorAll(
-      'a[href*="/explore/"], a[href*="/search_result/"], a[href*="/discovery/item/"]'
-    ).length;
+    const isNoteCard = (el) => {
+      const cls = String((el && el.className) || "");
+      if (cls.indexOf("note-item") === -1) return false;
+      const parent = el.parentElement;
+      return !(parent && parent.closest && parent.closest("section.note-item, .note-item"));
+    };
+    const noteItems = Array.from(document.querySelectorAll("section.note-item, .note-item")).filter(isNoteCard).filter(inScreen);
+    const coverOnly = noteItems.length
+      ? []
+      : Array.from(document.querySelectorAll("a.cover")).filter(inScreen);
+    const cardCount = noteItems.length || coverOnly.length;
     const expectedFeed = !!document.querySelector(
       "section.note-item, .note-item, .feeds-container, .search-layout__main, .feeds-page"
     );
@@ -116,6 +162,8 @@
       pageTitle: document.title,
       count: notes.length,
       noteAnchorCount,
+      linkedNoteCount: linkedIds.size,
+      cardCount,
       expectedFeed,
       notes
     });

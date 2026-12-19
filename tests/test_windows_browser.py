@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -13,9 +16,12 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+import windows_browser as browser
+from account import remember_account  # noqa: E402
 from search_query import ChromeError  # noqa: E402
 from windows_browser import (  # noqa: E402
     DEBUG_PORT,
+    _profile_id,
     STRUCTURE_MESSAGE,
     WindowsChromeSession,
     browser_profile_dir,
@@ -83,11 +89,50 @@ class BrowserChoiceTests(unittest.TestCase):
 
 
 class LaunchDecisionTests(unittest.TestCase):
-    def test_attach_when_the_debug_port_is_open(self):
-        self.assertEqual(
-            decide_launch(True, ["chrome.exe --user-data-dir=C:\\profile"], "C:\\profile"),
-            "attach",
-        )
+    def test_windows_listener_must_own_profile_and_port(self):
+        exe = r"C:\Program Files\Edge\msedge.exe"
+        profile = r"C:\User Data\Browser\Edge"
+        cmd = subprocess.list2cmdline(browser.launch_args(exe, profile))
+        with mock.patch.object(sys, "platform", "win32"), mock.patch.object(subprocess, "check_output") as output:
+            for line in (cmd, cmd.replace(profile, profile + "2"), cmd.replace("18766", "18767"),
+                         cmd + " --type=renderer", cmd + " --user-data-dir=other", ""):
+                output.return_value = json.dumps(dict(ProcessId=42, ExecutablePath=exe, CommandLine=line))
+                if line == cmd:
+                    self.assertEqual(decide_launch(True, [], profile), "attach")
+                else:
+                    with self.assertRaisesRegex(ChromeError, "Cannot verify"):
+                        decide_launch(True, [cmd], profile)
+
+    def test_mac_listener_uses_only_listening_pid(self):
+        profile = "/Users/test/Library/Application Support/Grokbot-RedNote/Browser/Chrome"
+        cmd = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome "
+               "--user-data-dir=" + profile + " --remote-debugging-port=18766 --no-first-run")
+        with mock.patch.object(sys, "platform", "darwin"), mock.patch.object(subprocess, "check_output") as output:
+            output.side_effect = ["42", cmd]
+            self.assertEqual(decide_launch(True, [], profile), "attach")
+            self.assertIn("42", output.call_args.args[0])
+            for rows in (["42", cmd.replace(profile, profile + " old")], ["42", cmd.replace("Google Chrome", "Other")],
+                         ["42\n43"], [OSError()]):
+                output.side_effect = rows
+                with self.assertRaisesRegex(ChromeError, "Cannot verify"):
+                    decide_launch(True, [cmd], profile)
+
+    def test_debugger_url_cannot_redirect_to_another_listener(self):
+        with mock.patch("socket.create_connection") as connect:
+            for url in ("ws://127.0.0.1:9222/page", "ws://example.org:18766/page"):
+                with self.assertRaises(ChromeError):
+                    browser.WsClient(url)
+            connect.assert_not_called()
+
+    def test_unknown_listener_blocks_cleanup(self):
+        from chrome_session import MacConnector
+        for connector in (browser.LiveConnector(), MacConnector()):
+            connector.profile = "/dedicated"
+            with mock.patch.object(browser, "_listener_process", side_effect=OSError()), \
+                    mock.patch.object(connector, "close") as close, mock.patch("os.kill") as kill:
+                connector.quit_browser()
+                close.assert_not_called()
+                kill.assert_not_called()
 
     def test_busy_when_the_profile_is_open_without_the_port(self):
         self.assertEqual(
@@ -188,6 +233,14 @@ class _Connector:
 
 
 class SessionTests(unittest.TestCase):
+    def setUp(self):
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        self.directory = Path(state.name)
+        patch = mock.patch("windows_browser.current_state_dir", return_value=self.directory)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_likes_search_navigates_and_returns_notes(self):
         connector = _Connector()
         session = WindowsChromeSession(connector=connector, sleep=lambda _seconds: None)
@@ -223,6 +276,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(urls, ["https://www.xiaohongshu.com/explore"])
         self.assertEqual(data["retrieval"], "browse")
         self.assertFalse(any("最多点赞" in expr for expr in expressions))
+        self.assertFalse(any("scrollTo(0, 900)" in expr for expr in expressions))
 
     def test_comprehensive_skips_the_likes_filter(self):
         connector = _Connector()
@@ -240,6 +294,22 @@ class SessionTests(unittest.TestCase):
         ]
         self.assertNotIn("popularity_descending", urls[0])
         self.assertFalse(any("最多点赞" in expr for expr in expressions))
+
+    def test_profile_route_excludes_notes(self):
+        user = "a" * 24
+        profile = "https://www.rednote.com/user/profile/" + user
+        self.assertEqual(_profile_id(profile + "/?from=nav"), user)
+        self.assertEqual(_profile_id(profile + "/" + "b" * 24), "")
+        self.assertEqual(_profile_id("https://www.rednote.com/?next=" + profile), "")
+
+    def test_missing_login_uses_saved_international_origin(self):
+        remember_account({"profile_url": "https://www.rednote.com/user/profile/" + "a" * 24}, self.directory)
+        connector = _Connector()
+        connector.page = _Page(cookies=[])
+        session = WindowsChromeSession(connector=connector, sleep=lambda _seconds: None)
+        self.assertTrue(session.search("补光")["loginWall"])
+        self.assertEqual([p["url"] for method, p in connector.page.calls if method == "Page.navigate"],
+                         ["https://www.rednote.com/"])
 
     def test_missing_login_is_not_a_completed_read(self):
         connector = _Connector()
@@ -326,14 +396,39 @@ class OpenPageTests(unittest.TestCase):
         self.assertFalse(logged_in_cookie([{"name": "a1", "value": "abc"}]))
         self.assertFalse(logged_in_cookie(None))
 
-    def test_origin_prefers_domestic_and_keeps_an_international_sign_in(self):
+    def test_origin_follows_the_signed_in_site(self):
         self.assertEqual(cookie_sites([
             {"name": "web_session", "value": "abc", "domain": ".xiaohongshu.com"},
             {"name": "web_session", "value": "xyz", "domain": ".rednote.com"},
         ]), {"domestic", "international"})
-        self.assertEqual(choose_origin({"domestic", "international"}), "https://www.xiaohongshu.com")
+        # One cookie site wins.
         self.assertEqual(choose_origin({"international"}), "https://www.rednote.com")
+        self.assertEqual(choose_origin({"domestic"}), "https://www.xiaohongshu.com")
         self.assertEqual(choose_origin(set()), "https://www.xiaohongshu.com")
+        # Both present: prefer saved profile host, then current page host.
+        self.assertEqual(
+            choose_origin(
+                {"domestic", "international"},
+                profile_url="https://www.rednote.com/user/profile/abc",
+            ),
+            "https://www.rednote.com",
+        )
+        self.assertEqual(
+            choose_origin(
+                {"domestic", "international"},
+                profile_url="https://www.xiaohongshu.com/user/profile/abc",
+            ),
+            "https://www.xiaohongshu.com",
+        )
+        self.assertEqual(
+            choose_origin(
+                {"domestic", "international"},
+                page_url="https://www.rednote.com/explore",
+            ),
+            "https://www.rednote.com",
+        )
+        # No hint when both exist: keep domestic as the last resort.
+        self.assertEqual(choose_origin({"domestic", "international"}), "https://www.xiaohongshu.com")
 
     def test_empty_unparsed_page_is_not_an_empty_result(self):
         data = interpret_retrieval({"ok": True, "notes": [], "expectedFeed": False, "noteAnchorCount": 0})

@@ -16,6 +16,14 @@ if [ -f "$DEST/install.sh" ] && [ -f "$DEST/src/grokbot_rednote.py" ]; then
   exit 0
 fi
 
+check_destination() {
+  if [ -e "$DEST" ] || [ -L "$DEST" ]; then
+    [ -d "$DEST" ] && [ ! -L "$DEST" ] && entries="$(ls -Aq -- "$DEST")" && [ -z "$entries" ] ||
+      die "$DEST is not an empty directory. Choose another folder."
+  fi
+}
+check_destination
+
 command -v curl >/dev/null || die "curl is required"
 command -v unzip >/dev/null || die "unzip is required"
 
@@ -60,10 +68,7 @@ done
 [ -f "$inner/install.sh" ] || die "zip is missing install.sh"
 [ -f "$inner/src/grokbot_rednote.py" ] || die "zip is missing the search service"
 
-# Only an unfinished checkout is replaced. A complete one already returned above.
-if [ -e "$DEST" ]; then
-  rm -rf "$DEST"
-fi
+check_destination
 mkdir -p "$(dirname "$DEST")"
 mkdir -p "$DEST"
 cp -R "$inner"/. "$DEST"/

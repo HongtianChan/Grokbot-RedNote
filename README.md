@@ -10,6 +10,8 @@ English | [中文](README.zh.md)
 
 <p><strong>A plugin for Grok Bot: search Xiaohongshu in a signed-in browser, collect the titles and links, and send them back into the Grok Bot chat.</strong></p>
 
+<p>Using WorkBuddy? <a href="#workbuddy">Get bobo Notes</a></p>
+
 <table align="center">
 <tr>
 <td align="center" valign="top" width="512">
@@ -54,7 +56,7 @@ This is an unofficial plugin. Xiaohongshu's terms do not allow an unauthorized t
 
 ### What does one read return?
 
-One discover page, or one search. The first screen only, and however many notes that screen produced. Each note is a title, an author, a like count, and a link. The like count is the number printed on the card. It does not download videos or images, and it does not return note text or comments to the chat.
+One discover page, or one search. Only cards at least partly visible in the initial viewport are read, in page order, before any requested likes ranking. Chat shows the source or query and the first-screen count, then one numbered row per note in the returned order. Each row shows the clickable title, author and original like count. Missing fields appear as —. Partial reads carry a notice above the list. Errors and empty screens have separate messages. It does not download videos or images, and it does not return note text or comments to the chat.
 
 ### When does it browse, and when does it search?
 
@@ -94,7 +96,8 @@ Author: Hongtian Chan ([chenhongtian.com](https://chenhongtian.com/), also calle
 ### macOS
 
 - System `/usr/bin/python3`, version 3.9 or later; no `pip install` needed. The search service itself only requires this version of Python
-- `curl` (`install.sh` uses it to check whether the service is up)
+- `curl` for ZIP downloads. `install.sh` checks the Python version and removes the old LaunchAgent.
+- The bundled macOS companion app requires Apple Silicon (arm64).
 - Google Chrome or Microsoft Edge. The service keeps its own hidden profile. If that window comes on-screen, sign in on the [domestic site](https://www.xiaohongshu.com/) first. A profile that is already signed in only on [rednote.com](https://www.rednote.com/) keeps using that sign-in. Your everyday browser can stay open.
 
 If `/usr/bin/python3` is missing, `./install.sh` will tell you to install the macOS Command Line Tools (`xcode-select --install`).
@@ -113,20 +116,33 @@ git clone https://github.com/HongtianChan/Grokbot-RedNote.git
 cd Grokbot-RedNote
 ```
 
-When the link drops, do not retry `git clone`. A stopped clone has no `install.sh`. Download this one zip instead. It resumes after a drop, and an unfinished directory is replaced only after the zip checks out. A directory that already has `install.sh` is left in place.
+When the link drops, do not retry `git clone`. A stopped clone has no `install.sh`. Download this one zip instead. The download resumes after a drop. Use a new or empty folder.
 
 ```sh
+(
+set -e
+dest="$HOME/Grokbot-RedNote"
+if [ -f "$dest/install.sh" ] && [ -f "$dest/src/grokbot_rednote.py" ]; then
+  echo "Already installed: $dest"
+  exit 0
+fi
+if [ -e "$dest" ] || [ -L "$dest" ]; then
+  [ -d "$dest" ] && [ ! -L "$dest" ] && entries="$(ls -Aq "$dest")" && [ -z "$entries" ] || {
+    echo "$dest: Choose another installation folder." >&2
+    exit 1
+  }
+fi
 curl -fL --connect-timeout 20 --retry 5 --retry-delay 2 -C - \
   -o "$HOME/grokbot-rednote-main.zip" \
   https://github.com/HongtianChan/Grokbot-RedNote/archive/refs/heads/main.zip
 unzip -t "$HOME/grokbot-rednote-main.zip"
-rm -rf /tmp/grokbot-rednote-src
-unzip -q "$HOME/grokbot-rednote-main.zip" -d /tmp/grokbot-rednote-src
-if [ ! -f "$HOME/Grokbot-RedNote/install.sh" ]; then
-  rm -rf "$HOME/Grokbot-RedNote"
-  mv /tmp/grokbot-rednote-src/Grokbot-RedNote-main "$HOME/Grokbot-RedNote"
-fi
-cd "$HOME/Grokbot-RedNote" && ./install.sh
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+unzip -q "$HOME/grokbot-rednote-main.zip" -d "$work"
+rmdir "$dest" 2>/dev/null || [ ! -e "$dest" ]
+mv "$work/Grokbot-RedNote-main" "$dest"
+cd "$dest" && ./install.sh
+)
 ```
 
 From a checkout you already have, `./fetch.sh` does the same thing. If Grok Bot asks to run the command on this computer, allow it once. The install cannot finish until that confirmation is accepted. It can be turned off later in Grok Bot's settings.
@@ -179,13 +195,60 @@ The default is Xiaohongshu's Most Liked filter. Searches from Grok Bot also incl
 curl 'http://127.0.0.1:18765/search?q=keyword&sort=comprehensive'
 ```
 
-On success, it returns note titles and links. You can also give Grok Bot the repository link and ask it to set this up and call the API for you.
+On success, it returns note titles and links. To read the signed-in account's own collects or likes, call `GET http://127.0.0.1:18765/library?tab=collects` or `tab=likes`. After sign-in, the service remembers that account's profile link from the page and opens the matching tab. The link stays on this computer. You can also give Grok Bot the repository link and ask it to set this up and call the API for you.
 
 ## Codex
 
-Codex on this same computer reads the marketplace in the repository, `.agents/plugins/marketplace.json`. The plugin manifest is `.codex-plugin/plugin.json`, and the skill stays in `skills/`. Open this repository in the Codex desktop app, trust the project, then install Grokbot-RedNote from that marketplace. A ChatGPT Work session cannot create the marketplace directory under the user's `.codex` folder, so do not register it from there.
+For a new local installation, open `dist/codex` in the Codex desktop app and install Grokbot-RedNote from its marketplace. Its catalog points to `./grokbot-rednote` inside that directory. The repository root also has a development marketplace with the same name. If you already registered the root, keep that registration; its `.agents/plugins/marketplace.json` plugin `source.path` now points to `./dist/codex/grokbot-rednote`, so refreshing installs the clean copy. Do not register both.
+
+Run `python3 -B scripts/build_plugins.py` after changing runtime files or documentation. Update the file list there for new dependencies and ship both refreshed distributions with the source. For a new command-line installation, run these commands locally from the repository root.
+
+**macOS**
+
+```sh
+codex plugin marketplace add "$PWD/dist/codex" --json
+codex plugin add grokbot-rednote@grokbot-rednote --json
+```
+
+**Windows PowerShell**
+
+```powershell
+codex plugin marketplace add "$($PWD.Path)/dist/codex" --json
+codex plugin add grokbot-rednote@grokbot-rednote --json
+```
+
+Start a new local Codex session and check that `grokbot-rednote:grokbot-rednote-search` is available. Codex uses a cached copy. After updating the repository, reinstall or refresh the plugin and check again in a new session.
 
 Search still goes to `http://127.0.0.1:18765` on this computer. The ChatGPT website cannot reach that service. A dot can call it only from a task on this computer, after the ChatGPT desktop app is allowed to access the computer. The dot's cloud computer is a different machine.
+
+## WorkBuddy
+
+Grokbot-RedNote is available on WorkBuddy as **bobo Notes (bobo笔记插件)**.
+
+**[Get bobo Notes on WorkBuddy](https://www.workbuddy.cn/share/asset?shareCode=NTIPQsIbmvNNpIuOo9qEWH&sig=f3yp8cGaxwD_l8Uc)**
+
+If the link doesn't work, search for “bobo笔记插件” on WorkBuddy's Skills page and check that the skill ID is `os_68b88a816b326910`. If you have a local build, you can also import `dist/workbuddy/grokbot-rednote-search.zip` manually.
+
+### Getting started
+
+1. Get and enable the skill.
+2. Check the [prerequisites](#prerequisites) and allow WorkBuddy to run commands on this computer.
+3. Ask WorkBuddy to search Xiaohongshu for rental pitfalls.
+4. If a Xiaohongshu sign-in window appears, sign in once.
+
+### Using the source repository
+
+Open this repository in WorkBuddy and enable Grokbot-RedNote. The plugin manifest is in `.workbuddy-plugin/plugin.json` and the skill is in `skills/`.
+
+The service runs locally at `http://127.0.0.1:18765`.
+
+## Claude Code
+
+Claude Code on this same computer reads `.claude-plugin/marketplace.json` and `.claude-plugin/plugin.json`. The skill stays in `skills/`. Add this repository as a marketplace, then install Grokbot-RedNote. Claude on the web cannot reach `http://127.0.0.1:18765`.
+
+## DeepSeek Harness
+
+DeepSeek Harness on this same computer reads `.dsh/skills/grokbot-rednote-search`, which is a link to `skills/grokbot-rednote-search`. Open this repository as the project. If a Windows checkout leaves a text file there instead of a directory, copy `skills/grokbot-rednote-search` into `.dsh/skills/`. DeepSeek on the web cannot reach `http://127.0.0.1:18765`. The skill name is `grokbot-rednote-search`.
 
 ## Daily search limit
 

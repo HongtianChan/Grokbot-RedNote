@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import json
 import unittest
+import tempfile
+
+from scripts import build_plugins
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,10 +53,35 @@ class CodexPluginTests(unittest.TestCase):
         self.assertEqual(marketplace["name"], "grokbot-rednote")
         entry = marketplace["plugins"][0]
         self.assertEqual(entry["name"], "grokbot-rednote")
-        self.assertEqual(entry["source"], {"source": "local", "path": "./"})
+        self.assertEqual(entry["source"]["source"], "local")
         self.assertEqual(entry["policy"]["installation"], "AVAILABLE")
         self.assertEqual(entry["policy"]["authentication"], "ON_INSTALL")
         plugin_root = (ROOT / entry["source"]["path"]).resolve()
-        self.assertEqual(plugin_root, ROOT)
+        self.assertIn(plugin_root, (ROOT, ROOT / "dist/codex/grokbot-rednote"))
         self.assertTrue((plugin_root / ".codex-plugin" / "plugin.json").is_file())
         self.assertTrue((plugin_root / "src" / "grokbot_rednote.py").is_file())
+
+    def test_clean_marketplace_is_reproducible(self):
+        folder = ROOT / "dist/codex"
+        source = load_json(folder / build_plugins.CATALOG)["plugins"][0]["source"]
+        self.assertEqual(source, {"source": "local", "path": "./grokbot-rednote"})
+        plugin = (folder / source["path"]).resolve()
+        self.assertEqual(plugin.parent, folder.resolve())
+        runtime = list(ROOT.glob("src/*.py")) + list(ROOT.glob("js/*.js"))
+        for path in runtime:
+            self.assertIn(path.relative_to(ROOT).as_posix(), build_plugins.CODEX)
+
+        def contents(root):
+            files = {}
+            for path in root.rglob("*"):
+                self.assertFalse(path.is_symlink())
+                if path.is_file():
+                    files[path.relative_to(root)] = path.read_bytes()
+            return files
+
+        with tempfile.TemporaryDirectory() as tmp:
+            destination = Path(tmp).resolve()
+            build_plugins.build_codex(destination)
+            self.assertEqual(contents(folder), contents(destination))
+        self.assertEqual(contents(plugin), {Path(name): (ROOT / name).read_bytes()
+                                            for name in build_plugins.CODEX})

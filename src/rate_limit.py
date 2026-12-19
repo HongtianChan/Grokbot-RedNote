@@ -20,6 +20,7 @@ import json
 import os
 import threading
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
@@ -91,6 +92,7 @@ def today_key() -> str:
     return datetime.now(local_tzinfo()).date().isoformat()
 
 
+@lru_cache(maxsize=1)
 def machine_fingerprint() -> str:
     raw = _hardware_identity().encode("utf-8")
     return hashlib.sha256(b"grokbot-rednote-machine:" + raw).hexdigest()
@@ -169,8 +171,9 @@ def load_state() -> dict[str, Any]:
     # Tamper fail-closed needs a numeric cap; unlimited uses the free cap.
     record_cap = FREE_SEARCH_CAP if cap is None else cap
     copies = []
-    for path in (STATE_FILE, SHADOW_FILE):
-        record = _valid_record(_read_json(path), machine, today, record_cap)
+    originals = {path: _read_json(path) for path in (STATE_FILE, SHADOW_FILE)}
+    for raw in originals.values():
+        record = _valid_record(raw, machine, today, record_cap)
         if record is not None:
             copies.append(record)
     if not copies:
@@ -178,21 +181,27 @@ def load_state() -> dict[str, Any]:
     else:
         searches = max(int(item["searches"]) for item in copies)
         state = {"date": today, "searches": searches, "machine": machine}
-    # Rewrite both copies so a deleted or stale file is restored.
-    save_state(state)
+    payload = _signed_payload(state)
+    for path, raw in originals.items():
+        if raw != payload or type(raw["searches"]) is not int:
+            _write_json(path, payload)
     return state
 
 
-def save_state(state: dict[str, Any]) -> dict[str, Any]:
+def _signed_payload(state: dict[str, Any]) -> dict[str, Any]:
     machine = str(state.get("machine") or machine_fingerprint())
     date = str(state.get("date") or today_key())
     searches = int(state.get("searches") or 0)
-    payload = {
+    return {
         "date": date,
         "searches": searches,
         "machine": machine,
         "sig": _sign(machine, date, searches),
     }
+
+
+def save_state(state: dict[str, Any]) -> dict[str, Any]:
+    payload = _signed_payload(state)
     _write_json(STATE_FILE, payload)
     _write_json(SHADOW_FILE, payload)
     return payload

@@ -1,0 +1,20 @@
+{
+  "name": "grokbot-rednote",
+  "description": "One screen of Xiaohongshu notes on this computer, including the signed-in account's own collects and likes.",
+  "owner": {
+    "name": "Hongtian Chan",
+    "url": "https://chenhongtian.com/"
+  },
+  "plugins": [
+    {
+      "name": "grokbot-rednote",
+      "source": "./",
+      "description": "One screen of Xiaohongshu notes on this computer. Defaults to the discover feed, ranked by likes. Uses search only for a named subject. Own collects and likes use the signed-in profile.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Hongtian Chan",
+        "url": "https://chenhongtian.com/"
+      }
+    }
+  ]
+}

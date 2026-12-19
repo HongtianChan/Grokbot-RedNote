@@ -1,18 +1,18 @@
 (() => {
   try {
-    const labels = ["最多点赞", "最热"];
+    const labels = ["最多点赞", "最热", "most liked", "most likes"];
     const textOf = (el) => ((el && (el.innerText || el.textContent)) || "")
       .trim()
       .split("\n")[0]
       .trim();
-    const isWanted = (el) => labels.indexOf(textOf(el)) !== -1 && textOf(el).length <= 20;
+    const isWanted = (el) => labels.indexOf(textOf(el).toLowerCase()) !== -1 && textOf(el).length <= 20;
     const selectedHint = (el) => {
       const cls = el && el.className ? String(el.className) : "";
       const aria = (
         (el && (el.getAttribute("aria-selected") || el.getAttribute("aria-pressed") || el.getAttribute("aria-current"))) ||
         ""
       ).toLowerCase();
-      return aria === "true" || /active|selected|current|checked/.test(cls);
+      return aria === "true" || /(?:^|\s)(?:active|selected|current|checked)(?:\s|$)/.test(cls);
     };
     const findWanted = (root) => {
       const scope = root || document;

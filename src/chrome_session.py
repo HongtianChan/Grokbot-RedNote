@@ -35,7 +35,8 @@ from windows_browser import (
     pid_from_command_lines,
     run_page_search,
     should_quit_search_browser,
-    dedicated_browser_pid,
+    verified_listener,
+    require_listener,
     terminate_pid,
 )
 
@@ -215,12 +216,12 @@ class MacConnector:
         to exit: after the last window closes, this Chrome has nothing the
         user can click to quit it.
         """
-        self.close()
-        pid = self.pid or browser_pid(self.profile)
-        if pid <= 0:
-            pid = dedicated_browser_pid(_mac_pid_lines())
+        pid = verified_listener(self.profile) if self.profile else 0
         self.pid = 0
-        terminate_pid(pid)
+        if pid:
+            self.close()
+            if verified_listener(self.profile) == pid:
+                terminate_pid(pid)
 
     def set_visible(self, visible: bool) -> None:
         pid = self.pid or browser_pid(self.profile)
@@ -267,7 +268,7 @@ class MacConnector:
                     "Chrome or Edge did not open a debugging port. "
                     "Quit every Grokbot-RedNote browser and search again."
                 )
-        self.pid = browser_pid(self.profile)
+        self.pid = require_listener(self.profile)
 
     def _reuse_or_open_page(self) -> dict:
         base = "http://127.0.0.1:%d" % DEBUG_PORT
@@ -382,7 +383,19 @@ class ChromeSession:
         sign-in. Closing this browser keeps the cookies in its user-data-dir.
         """
         page = self.connector.connect()
+        self._note_page = page
         open_note_page(page, url, self._place)
+
+    def focus_browser(self) -> None:
+        """Bring this profile forward. Does not activate any other Chrome."""
+        self._hider(True)
+        page = getattr(self, "_note_page", None)
+        if page is None:
+            return
+        try:
+            page.call("Page.bringToFront")
+        except ChromeError:
+            pass
 
     def search(self, keyword: str, sort: Optional[str] = None) -> dict:
         page = self.connector.connect()

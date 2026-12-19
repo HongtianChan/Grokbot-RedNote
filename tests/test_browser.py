@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -151,6 +153,14 @@ class _Connector:
 
 
 class SessionTests(unittest.TestCase):
+    def setUp(self):
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        self.directory = Path(state.name)
+        patch = mock.patch("windows_browser.current_state_dir", return_value=self.directory)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_search_hides_the_browser_and_skips_onscreen_bounds(self):
         connector = _Connector(
             {

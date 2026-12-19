@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>Grokbot-RedNote</title>
+  <script>
+    if (location.search.indexOf("pet=1") !== -1) document.documentElement.classList.add("pet");
+  </script>
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-app-region: drag;
+    }
+    #world {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      padding: 42px 10px 18px;
+      box-sizing: border-box;
+      min-height: 0;
+      -webkit-app-region: drag;
+    }
+    #mid {
+      flex: 1 1 auto;
+      min-height: 0;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      -webkit-app-region: drag;
+    }
+    #center {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-width: 0;
+      -webkit-app-region: drag;
+    }
+    #quota, #status {
+      -webkit-app-region: drag;
+    }
+    #stage-area, #actor-slot, #actor-motion, #avatar, #hat, #path {
+      -webkit-app-region: no-drag;
+    }
+    #stage-area {
+      position: relative;
+      width: 188px;
+      height: 184px;
+      flex: 0 0 184px;
+      cursor: pointer;
+      -webkit-app-region: no-drag;
+    }
+    #actor-slot {
+      --bot-scale: 0.84;
+      position: absolute;
+      left: 50%;
+      /* Bottom-origin scale leaves empty space above the body; pull the slot up so the head stays at the stage top. */
+      top: calc(200px * (var(--bot-scale) - 1));
+      width: 200px;
+      height: 200px;
+      margin-left: -100px;
+      transform: scale(var(--bot-scale));
+      transform-origin: center bottom;
+    }
+    #actor-slot.hop {
+      animation: bot-hop 0.68s linear both;
+    }
+    @keyframes bot-hop {
+      0%, 100% { transform: translateY(0) scale(var(--bot-scale)); }
+      14% { transform: translateY(7px) scale(calc(var(--bot-scale) * 1.1), calc(var(--bot-scale) * 0.82)); }
+      34% { transform: translateY(-30px) scale(calc(var(--bot-scale) * 0.88), calc(var(--bot-scale) * 1.16)); }
+      48% { transform: translateY(-32px) scale(calc(var(--bot-scale) * 0.96), calc(var(--bot-scale) * 1.06)); }
+      64% { transform: translateY(5px) scale(calc(var(--bot-scale) * 1.1), calc(var(--bot-scale) * 0.78)); }
+      78% { transform: translateY(-12px) scale(calc(var(--bot-scale) * 0.92), calc(var(--bot-scale) * 1.1)); }
+      90% { transform: translateY(2px) scale(calc(var(--bot-scale) * 1.06), calc(var(--bot-scale) * 0.92)); }
+    }
+    #path {
+      position: absolute;
+      left: 50%;
+      top: 198px;
+      width: 108px;
+      height: 2px;
+      margin-left: -54px;
+      border-radius: 1px;
+      background: linear-gradient(to right, rgba(243, 244, 246, 0.06), rgba(243, 244, 246, 0.7), rgba(243, 244, 246, 0.06));
+      opacity: 0;
+      transform: scaleX(0.4);
+      transition: opacity 0.25s ease, transform 0.3s ease;
+      pointer-events: none;
+    }
+    #path.on {
+      opacity: 1;
+      transform: scaleX(1);
+    }
+    #actor-motion {
+      width: 100%;
+      height: 100%;
+      position: relative;
+      transform-origin: 50% 85%;
+    }
+    #actor-motion.idle-loop {
+      animation: idle-bob 4s cubic-bezier(0.618, 0.001, 0.184, 0.936) infinite;
+    }
+    #actor-motion.shake { animation: dust-shake 0.55s ease-out; }
+    #actor-motion.happy { animation: happy-bounce 0.45s ease-out; }
+    @keyframes idle-bob {
+      0%, 100% { transform: translateY(0) scale(1); }
+      40% { transform: translateY(-5px) scale(1.067); }
+    }
+    @keyframes dust-shake {
+      0%, 100% { transform: translate(0, 0) rotate(0deg); }
+      16% { transform: translate(-4px, 1px) rotate(-3deg); }
+      32% { transform: translate(5px, -1px) rotate(3deg); }
+      48% { transform: translate(-3px, 2px) rotate(-2deg); }
+      64% { transform: translate(3px, 0) rotate(2deg); }
+      80% { transform: translate(-2px, 1px) rotate(-1deg); }
+    }
+    @keyframes happy-bounce {
+      0% { transform: translateY(0); }
+      40% { transform: translateY(-8px); }
+      100% { transform: translateY(0); }
+    }
+    #avatar {
+      position: absolute;
+      inset: 0;
+      width: 200px;
+      height: 200px;
+    }
+    #hat {
+      position: absolute;
+      left: 22%;
+      top: -6%;
+      width: 56%;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(-28px) rotate(-8deg);
+      transition: opacity 0.28s ease, transform 0.35s cubic-bezier(0.2, 1.1, 0.3, 1);
+      z-index: 3;
+    }
+    #hat.on {
+      opacity: 1;
+      transform: translateY(0) rotate(0deg);
+    }
+    #hat svg { display: block; width: 100%; height: auto; }
+    html.pet #world { padding: 8px 0 10px; }
+    html.pet #mid {
+      position: relative;
+      justify-content: flex-start;
+      align-items: flex-end;
+    }
+    html.pet #center {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      width: 220px;
+      flex: none;
+    }
+    html.pet #thought { margin-left: 196px; }
+    html.pet #mid.chat #thought {
+      flex-basis: 250px;
+      width: 250px;
+      max-width: 250px;
+    }
+    html.pet .thought-link {
+      width: 22px;
+      flex-basis: 22px;
+      gap: 6px;
+    }
+    html.pet .pip-sm { width: 6px; height: 6px; margin-left: 1px; }
+    html.pet .pip-md { width: 10px; height: 10px; margin-left: 8px; }
+    html.pet .thought-card {
+      background: transparent;
+      border-color: rgba(244, 244, 245, 0.22);
+    }
+    .lang-toggle {
+      position: absolute;
+      right: 12px;
+      bottom: 8px;
+      z-index: 6;
+      appearance: none;
+      border: 0;
+      padding: 0;
+      background: transparent;
+      color: rgba(244, 244, 245, 0.28);
+      font: 500 11px/1.3 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+      letter-spacing: 0.01em;
+      text-align: right;
+      white-space: nowrap;
+      cursor: pointer;
+      opacity: 0;
+      pointer-events: none;
+      -webkit-app-region: no-drag;
+      transition: opacity 0.28s ease, color 0.15s ease;
+    }
+    .thought-card .lang-toggle {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .lang-toggle:hover { color: rgba(244, 244, 245, 0.62); }
+    #status {
+      margin-top: 4px;
+      min-height: 1.2em;
+      max-width: 200px;
+      font: 11px/1.35 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+      color: #f3f4f6;
+      letter-spacing: 0.04em;
+      text-align: center;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+    }
+    #status.on { opacity: 0.92; }
+    #quota {
+      margin-top: 2px;
+      min-height: 1.2em;
+      max-width: 200px;
+      font: 11px/1.35 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+      color: rgba(243, 244, 246, 0.62);
+      letter-spacing: 0.04em;
+      text-align: center;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+    }
+    #quota.on { opacity: 0.92; }
+    #quota.empty { color: rgba(243, 244, 246, 0.45); }
+    #status.steady::after { display: none; content: none; animation: none; }
+    #tears {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 2;
+      opacity: 0;
+    }
+    #actor-slot.crying #tears { opacity: 1; }
+    .tear {
+      position: absolute;
+      width: 9px;
+      height: 9px;
+      background: #8fd0ff;
+      border-radius: 0 50% 50% 50%;
+      transform: rotate(45deg);
+      opacity: 0;
+    }
+    .tear-left { left: 38%; top: 46%; }
+    .tear-right { left: 56%; top: 48%; }
+    #actor-slot.crying .tear-left {
+      animation: tear-drip 1.6s ease-in infinite;
+    }
+    #actor-slot.crying .tear-right {
+      animation: tear-drip 1.6s ease-in 0.7s infinite;
+    }
+    #actor-slot.crying #actor-motion {
+      animation: cry-bob 2.4s ease-in-out infinite;
+    }
+    @keyframes tear-drip {
+      0% { opacity: 0; transform: rotate(45deg) translate(0, 0); }
+      18% { opacity: 0.95; }
+      100% { opacity: 0; transform: rotate(45deg) translate(8px, 26px); }
+    }
+    @keyframes cry-bob {
+      0%, 100% { transform: translateY(0) rotate(-2deg); }
+      50% { transform: translateY(3px) rotate(2deg); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #actor-slot.hop { animation: none; }
+      #actor-slot.crying #actor-motion { animation: none; }
+      #actor-slot.crying .tear {
+        animation: none;
+        opacity: 0.85;
+        transform: rotate(45deg);
+      }
+    }
+    #status.on::after {
+      content: "";
+      display: inline-block;
+      width: 1.35em;
+      margin-left: 0.02em;
+      text-align: left;
+      animation: status-ellipsis 1.2s steps(4, end) infinite;
+    }
+    @keyframes status-ellipsis {
+      0% { content: ""; }
+      25% { content: "."; }
+      50% { content: ".."; }
+      75%, 100% { content: "..."; }
+    }
+
+    #thought {
+      display: flex;
+      align-items: center;
+      flex: 0 0 0px;
+      width: 0;
+      min-width: 0;
+      max-width: 0;
+      opacity: 0;
+      overflow: hidden;
+      pointer-events: none;
+      color: #f4f4f5;
+      font: 12px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+      -webkit-user-select: text;
+      user-select: text;
+      -webkit-app-region: no-drag;
+      transition: flex-basis 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+                  width 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+                  max-width 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+                  opacity 0.28s ease;
+    }
+    #mid.chat #thought {
+      flex-basis: 268px;
+      width: 268px;
+      max-width: 268px;
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .thought-link {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 8px;
+      width: 34px;
+      flex: 0 0 34px;
+    }
+    .pip {
+      display: block;
+      border-radius: 50%;
+      background: rgba(244, 244, 245, 0.28);
+    }
+    .pip-sm { width: 7px; height: 7px; margin-left: 4px; }
+    .pip-md { width: 13px; height: 13px; margin-left: 14px; }
+    .thought-card {
+      position: relative;
+      width: 228px;
+      height: 332px;
+      flex: 0 0 228px;
+      display: flex;
+      flex-direction: column;
+      box-sizing: border-box;
+      padding: 12px 12px 28px;
+      border-radius: 22px;
+      background: rgba(244, 244, 245, 0.1);
+      border: 1px solid rgba(244, 244, 245, 0.16);
+    }
+    .thought-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+      flex: 0 0 auto;
+    }
+    .thought-title {
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: 0.02em;
+    }
+    .thought-scroll {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: auto;
+    }
+
+    .toolbar {
+      display: flex;
+      justify-content: flex-end;
+      gap: 6px;
+      margin: 0 0 8px;
+    }
+    .clear-btn {
+      appearance: none;
+      border: 0;
+      background: rgba(244, 244, 245, 0.1);
+      color: #f4f4f5;
+      border-radius: 999px;
+      padding: 5px 11px;
+      cursor: pointer;
+      font-size: 11px;
+      -webkit-app-region: no-drag;
+    }
+    .clear-btn:hover { background: rgba(244, 244, 245, 0.16); }
+    .clear-btn:disabled { opacity: 0.45; cursor: default; }
+
+    .note-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .note-list a,
+    .note-list .note-fallback {
+      display: block;
+      padding: 7px 8px;
+      border-radius: 10px;
+      color: inherit;
+      text-decoration: none;
+      background: rgba(244, 244, 245, 0.07);
+      -webkit-app-region: no-drag;
+    }
+    .note-list a:hover { background: rgba(244, 244, 245, 0.13); }
+    .note-title {
+      display: block;
+      font-size: 12px;
+      font-weight: 560;
+      letter-spacing: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .note-meta {
+      display: block;
+      margin-top: 2px;
+      font-size: 10.5px;
+      color: rgba(244, 244, 245, 0.62);
+      letter-spacing: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .hint, #records-empty, #records-status, #results-status {
+      margin: 4px 0 8px;
+      font-size: 11px;
+      opacity: 0.75;
+      text-align: center;
+    }
+    #records-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .record-query {
+      margin: 0 0 2px;
+      font-size: 12px;
+      font-weight: 560;
+    }
+    .record-meta {
+      margin: 0 0 6px;
+      font-size: 10.5px;
+      color: rgba(244, 244, 245, 0.62);
+    }
+
+    .thought-scroll, #records-list {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(244, 244, 245, 0.28) transparent;
+    }
+    .thought-scroll::-webkit-scrollbar { width: 6px; }
+    .thought-scroll::-webkit-scrollbar-thumb {
+      background: rgba(244, 244, 245, 0.28);
+      border-radius: 99px;
+    }
+    button, a, input, textarea, select { -webkit-app-region: no-drag; }
+    #live, #stage { display: none; }
+  </style>
+</head>
+<body>
+  <div id="world">
+    <div id="mid">
+      <div id="center">
+        <div id="stage-area" role="button" tabindex="0" aria-expanded="false" aria-label="Show results">
+          <div id="path" aria-hidden="true"></div>
+          <div id="actor-slot">
+            <div id="actor-motion">
+              <div id="avatar"></div>
+              <div id="tears" aria-hidden="true">
+                <span class="tear tear-left"></span>
+                <span class="tear tear-right"></span>
+              </div>
+              <div id="hat" aria-hidden="true">
+                <svg viewBox="0 0 120 72" xmlns="http://www.w3.org/2000/svg">
+                  <ellipse cx="60" cy="54" rx="54" ry="9" fill="#e0a82e"/>
+                  <path d="M20 50C22 16 98 16 100 50Z" fill="#f0c14b"/>
+                  <rect x="54" y="14" width="12" height="36" rx="5" fill="#d39420"/>
+                  <ellipse cx="60" cy="18" rx="8" ry="4" fill="#f6d36a"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="quota" hidden aria-live="polite"></div>
+        <div id="status" aria-live="polite"></div>
+      </div>
+      <aside id="thought" aria-hidden="true">
+        <div class="thought-link" aria-hidden="true">
+          <span class="pip pip-sm"></span>
+          <span class="pip pip-md"></span>
+        </div>
+        <div class="thought-card">
+          <div class="thought-head">
+            <span id="records-toggle-label" class="thought-title">Results</span>
+            <button type="button" id="clear-records" class="clear-btn">Clear</button>
+          </div>
+          <div class="thought-scroll">
+            <p id="records-empty" hidden>No results</p>
+            <p id="records-status" hidden></p>
+            <ol id="records-list"></ol>
+          </div>
+          <button type="button" id="lang-toggle" class="lang-toggle" aria-hidden="true">Switch to Chinese?</button>
+        </div>
+      </aside>
+    </div>
+  </div>
+  <div id="live"></div>
+  <div id="stage"></div>
+  <script type="module" src="bridge.js"></script>
+  <script type="module" src="scene.js"></script>
+</body>
+</html>

@@ -8,6 +8,8 @@
 
 **针对 Grok Bot 的插件：在已登录账号的浏览器中执行小红书搜索，获取相关标题及链接，随后发回和 Grok Bot 的聊天内。**
 
+使用 WorkBuddy？[直接获取 bobo笔记插件](#workbuddy)
+
 |                                                              |                                       |
 | ------------------------------------------------------------ | ------------------------------------- |
 | ![小红书：Drunk](assets/xiaohongshu.jpg) **小红书** Drunk 955473847 | ![赞赏码](assets/zanshang.jpg) **请我喝杯奶茶？** |
@@ -39,7 +41,7 @@ Grokbot-RedNote 是给 Grok Bot 用的插件。它在已登录账号的浏览器
 
 ### 一次能读到什么？
 
-一次发现页，或一次搜索。只要第一屏，搜到多少条就返回多少条。每条是标题、作者、赞数和链接。赞数用卡片上的数字。不下载视频和图，不把正文和评论读回聊天。
+一次发现页，或一次搜索。按页面顺序读取首屏内完整或部分可见的卡片，再按需按赞数排序。聊天里先显示来源或搜索词和首屏条数，再按返回顺序逐条列出「可点击标题 · 作者 · 赞数」。赞数保留卡片原文，缺失项显示为「—」。只识别出部分笔记时，列表上方会提示。读取失败和首屏为空会分别说明。不下载视频和图，不把正文和评论读回聊天。
 
 ### 发现页和搜索怎么选？
 
@@ -79,7 +81,8 @@ Computer use 是 Bot 在云电脑上自己点页面，一屏一屏看，能点�
 ### macOS
 
 - 系统自带的 `/usr/bin/python3`，版本 3.9 或更高，无需 `pip install`。搜索服务本身只需要这个版本的 Python
-- `curl`（`install.sh` 用它检查服务是否已启动）
+- 下载 zip 需要 `curl`。`install.sh` 检查 Python 版本并移除旧版 LaunchAgent。
+- 随附的 macOS 伴侣应用仅支持 Apple Silicon（arm64）。
 - Google Chrome 或 Microsoft Edge。服务使用单独的隐藏配置。若窗口出现在屏幕上，优先登录 [小红书国内站](https://www.xiaohongshu.com/)。这份配置里如果只有国际站登录，则沿用 [rednote.com](https://www.rednote.com/)。日常使用的浏览器可以继续开着。
 
 若缺少 `/usr/bin/python3`，运行 `./install.sh` 时脚本会提示安装 macOS Command Line Tools（`xcode-select --install`）。
@@ -98,20 +101,33 @@ git clone https://github.com/HongtianChan/Grokbot-RedNote.git
 cd Grokbot-RedNote
 ```
 
-网络波动时不要反复 `git clone`。下到一半的目录没有 `install.sh`。改下这一个 zip。断了会从已经下到的部分继续，压缩包检查通过之后，才替换没下完的目录。已经有 `install.sh` 的目录不会删。
+网络波动时不要反复 `git clone`。下到一半的目录没有 `install.sh`。改下这一个 zip。下载中断后可以续传。请使用新目录或空目录。
 
 ```sh
+(
+set -e
+dest="$HOME/Grokbot-RedNote"
+if [ -f "$dest/install.sh" ] && [ -f "$dest/src/grokbot_rednote.py" ]; then
+  echo "Already installed: $dest"
+  exit 0
+fi
+if [ -e "$dest" ] || [ -L "$dest" ]; then
+  [ -d "$dest" ] && [ ! -L "$dest" ] && entries="$(ls -Aq "$dest")" && [ -z "$entries" ] || {
+    echo "$dest: 请选择其他安装目录。" >&2
+    exit 1
+  }
+fi
 curl -fL --connect-timeout 20 --retry 5 --retry-delay 2 -C - \
   -o "$HOME/grokbot-rednote-main.zip" \
   https://github.com/HongtianChan/Grokbot-RedNote/archive/refs/heads/main.zip
 unzip -t "$HOME/grokbot-rednote-main.zip"
-rm -rf /tmp/grokbot-rednote-src
-unzip -q "$HOME/grokbot-rednote-main.zip" -d /tmp/grokbot-rednote-src
-if [ ! -f "$HOME/Grokbot-RedNote/install.sh" ]; then
-  rm -rf "$HOME/Grokbot-RedNote"
-  mv /tmp/grokbot-rednote-src/Grokbot-RedNote-main "$HOME/Grokbot-RedNote"
-fi
-cd "$HOME/Grokbot-RedNote" && ./install.sh
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+unzip -q "$HOME/grokbot-rednote-main.zip" -d "$work"
+rmdir "$dest" 2>/dev/null || [ ! -e "$dest" ]
+mv "$work/Grokbot-RedNote-main" "$dest"
+cd "$dest" && ./install.sh
+)
 ```
 
 已经有一份仓库时，运行 `./fetch.sh` 做同样的事。Grok Bot 要在这台电脑上执行命令时，会先弹出确认。允许这一次，安装才会继续。之后可以在 Grok Bot 的设置里关掉。
@@ -155,22 +171,69 @@ curl http://127.0.0.1:18765/health
 让 Grok Bot 调用本地服务。如果没有进程在听，先启动 `src/grokbot_rednote.py --service`；空闲后它会退出。没有具体主题的请求，例如今日热点，会打开发现页，并按卡片上的赞数排序，不会把这句话打进搜索框。有明确主题时才搜索，例如：
 
 ```sh
-curl 'http://127.0.0.1:18765/search?q=关键词'
+curl -G 'http://127.0.0.1:18765/search' --data-urlencode 'q=关键词'
 ```
 
 默认会使用小红书网页的「最多点赞」筛选。Grok Bot 发起的搜索也会自动带上 `sort=likes`，不必再额外说明。若要改回「综合」顺序，加上 `sort=comprehensive` 或 `sort=综合`：
 
 ```sh
-curl 'http://127.0.0.1:18765/search?q=关键词&sort=comprehensive'
+curl -G 'http://127.0.0.1:18765/search' --data-urlencode 'q=关键词' --data-urlencode 'sort=comprehensive'
 ```
 
-成功时会返回笔记的标题和链接。也可以把仓库链接交给 Grok Bot，让它帮你配置并调用。
+成功时会返回笔记的标题和链接。想看自己的收藏或点赞时，调用 `GET http://127.0.0.1:18765/library?tab=collects` 或 `tab=likes`。服务会在登录后从页面上记住当前账号的主页，再打开对应标签。这个地址只留在这台电脑上。也可以把仓库链接交给 Grok Bot，让它帮你配置并调用。
 
 ## Codex
 
-装在同一台电脑上的 Codex 直接读仓库里的市场 `.agents/plugins/marketplace.json`。插件清单在 `.codex-plugin/plugin.json`，技能仍是 `skills/`。用 Codex 桌面版打开这个仓库，信任该项目，再从该市场安装 Grokbot-RedNote。ChatGPT Work 不能在用户目录的 `.codex` 里创建市场目录，不要在那里登记。
+首次本地安装时，用 Codex 桌面版打开 `dist/codex`，从该目录的市场安装 Grokbot-RedNote。市场指向目录内的 `./grokbot-rednote`。仓库根目录也有同名的开发市场。若已登记根目录，请保留原登记。根目录 `.agents/plugins/marketplace.json` 中插件的 `source.path` 现已指向 `./dist/codex/grokbot-rednote`，刷新后安装的是干净副本，不要重复登记。
+
+修改运行文件或文档后，运行 `python3 -B scripts/build_plugins.py`。如有新增依赖，请更新脚本中的文件清单，并随源码一起发布两个更新后的分发包。首次通过命令行安装时，在本机仓库根目录运行以下命令。
+
+**macOS**
+
+```sh
+codex plugin marketplace add "$PWD/dist/codex" --json
+codex plugin add grokbot-rednote@grokbot-rednote --json
+```
+
+**Windows PowerShell**
+
+```powershell
+codex plugin marketplace add "$($PWD.Path)/dist/codex" --json
+codex plugin add grokbot-rednote@grokbot-rednote --json
+```
+
+安装后新建一个本地 Codex 会话，确认可以使用 `grokbot-rednote:grokbot-rednote-search`。Codex 使用插件的缓存副本，更新仓库后请重新安装或刷新插件，再新建会话检查。
 
 搜索还是这台电脑上的 `http://127.0.0.1:18765`。ChatGPT 网页版访问不到这个服务。Dot 只有在 ChatGPT 桌面版被允许访问这台电脑、并且任务就跑在这台电脑上时才能调用。Dot 的云电脑是另一台机器。
+
+## WorkBuddy
+
+Grokbot-RedNote 在 WorkBuddy 上以「bobo笔记插件」发布。
+
+**[在 WorkBuddy 中获取 bobo笔记插件](https://www.workbuddy.cn/share/asset?shareCode=NTIPQsIbmvNNpIuOo9qEWH&sig=f3yp8cGaxwD_l8Uc)**
+
+如果链接失效，可在 WorkBuddy 的技能页搜索「bobo笔记插件」，核对技能 ID 是否为 `os_68b88a816b326910`。如果已在本地打包，也可以手动导入 `dist/workbuddy/grokbot-rednote-search.zip`。
+
+### 开始使用
+
+1. 获取并启用技能。
+2. 确认电脑满足[环境要求](#环境要求)，并允许 WorkBuddy 执行本机命令。
+3. 对 WorkBuddy 说「帮我在小红书搜一下租房避坑」。
+4. 如果弹出小红书登录窗口，完成一次登录即可。
+
+### 从源码使用
+
+用 WorkBuddy 打开本仓库，并启用 Grokbot-RedNote。插件清单位于 `.workbuddy-plugin/plugin.json`，技能位于 `skills/`。
+
+服务运行在本机的 `http://127.0.0.1:18765`。
+
+## Claude Code
+
+装在同一台电脑上的 Claude Code 读 `.claude-plugin/marketplace.json` 和 `.claude-plugin/plugin.json`。技能仍是 `skills/`。把这个仓库加为市场，再安装 Grokbot-RedNote。Claude 网页版访问不到 `http://127.0.0.1:18765`。
+
+## DeepSeek Harness
+
+装在同一台电脑上的 DeepSeek Harness 读 `.dsh/skills/grokbot-rednote-search`，这是指向 `skills/grokbot-rednote-search` 的链接。把这个仓库当作项目打开。Windows 上如果检出后这里是一个文本文件而不是目录，把 `skills/grokbot-rednote-search` 复制到 `.dsh/skills/`。DeepSeek 网页版访问不到 `http://127.0.0.1:18765`。技能名称是 `grokbot-rednote-search`。
 
 ## 每日搜索次数
 

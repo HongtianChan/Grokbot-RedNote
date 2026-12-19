@@ -23,13 +23,13 @@ if str(SRC_DIR) not in sys.path:
 
 from search_query import (  # noqa: E402
     ChromeError,
-    attach_likes_count,
+    library_keyword,
+    normalize_library_tab,
     parse_likes_count,
     plan_retrieval,
-    sort_notes_by_likes,
 )
-from note_urls import publicize_payload, resolve_go_location  # noqa: E402
-from platform_host import focus_companion, grok_bot_pid, host_has_quit  # noqa: E402
+from note_urls import publicize_payload, resolve_go_location, use_go_store  # noqa: E402
+from platform_host import current_state_dir, focus_companion, grok_bot_pid, host_has_quit  # noqa: E402
 from rate_limit import (  # noqa: E402
     RateLimitError,
     consume_search,
@@ -37,7 +37,7 @@ from rate_limit import (  # noqa: E402
     set_cli_dev,
     status_payload,
 )
-from windows_browser import _port_is_open, debugger_has_page  # noqa: E402
+from windows_browser import _port_is_open, debugger_has_page, present_retrieved_notes  # noqa: E402
 
 if sys.platform == "win32":
     from windows_browser import WindowsChromeSession as ChromeSession  # noqa: E402
@@ -51,7 +51,7 @@ IDLE_EXIT_SECONDS = 5 * 60
 # coming back, so the browser is released instead of running all day.
 SIGN_IN_EXIT_SECONDS = 15 * 60
 HISTORY_CAP = 20
-_AWAKE_PATHS = {"/search", "/browse", "/go", "/clear-results", "/clear-records"}
+_AWAKE_PATHS = {"/search", "/browse", "/library", "/go", "/clear-results", "/clear-records"}
 ROOT = SRC_DIR.parent
 AVATAR_DIR = ROOT / "avatar"
 _MEDIA = {
@@ -166,11 +166,18 @@ def service_should_exit(
     sign_in_for: float = 0.0,
     sign_in_limit: float = SIGN_IN_EXIT_SECONDS,
     reading: bool = False,
+    host_alive: bool = False,
 ) -> bool:
-    """True when nobody is searching and no sign-in or note window is in use."""
+    """True when nobody is searching and no sign-in or note window is in use.
+
+    While Grok Bot itself is still open, stay up. A note link in that chat
+    is clicked later, and nothing else is listening for it.
+    """
     if busy or open_requests > 0:
         return False
     if reading:
+        return False
+    if host_alive:
         return False
     if signing_in:
         return sign_in_for >= sign_in_limit
@@ -296,6 +303,8 @@ def _idle_watch(server: ThreadingHTTPServer) -> None:
         if _login_holding() and not browser_open:
             _set_login_hold(False)
         reading = _note_holding()
+        if _host_pid <= 0:
+            _capture_host()
         host_quit = _host_pid > 0 and host_has_quit(_host_pid, _process_lines())
         # Leaving Grok Bot stops the service. An open note stays up,
         # and this process stays with it until that window is closed.
@@ -305,6 +314,13 @@ def _idle_watch(server: ThreadingHTTPServer) -> None:
             return
         signing_in = _login_holding()
         age = _sign_in_age(now)
+        host_alive = _host_pid > 0 and not host_quit
+        # Grok Bot is still open, so chat links still need this port.
+        # An abandoned sign-in window can close without stopping that.
+        if host_alive and signing_in and age >= SIGN_IN_EXIT_SECONDS:
+            _set_login_hold(False)
+            _session.quit_browser()
+            signing_in = False
         if _force_stop or service_should_exit(
             now,
             _last_request_at(),
@@ -314,6 +330,7 @@ def _idle_watch(server: ThreadingHTTPServer) -> None:
             signing_in,
             age,
             reading=reading,
+            host_alive=host_alive,
         ):
             # The sign-in was left open with nobody there. Release Chrome.
             if signing_in and age >= SIGN_IN_EXIT_SECONDS:
@@ -476,9 +493,24 @@ def opened_note_page() -> str:
         "<title>Grokbot-RedNote</title>"
         "<body style=\"font:16px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;"
         "padding:32px;max-width:36em\">"
-        "<p>这篇笔记在已经登录的浏览器里打开了。那个浏览器关掉之后，登录还留在这台电脑上。</p>"
+        "<p>笔记在已经登录的浏览器里打开了。这个页面不是笔记，可以关掉。</p>"
         "</body></html>"
     )
+
+
+def _pull_note_forward() -> None:
+    """Chat apps hand http links to the system browser. Bring our window back."""
+
+    def later() -> None:
+        time.sleep(1.2)
+        try:
+            focus = getattr(_session, "focus_browser", None)
+            if focus is not None:
+                focus()
+        except Exception:
+            pass
+
+    threading.Thread(target=later, daemon=True).start()
 
 
 def deliver_note(location: str, opener) -> dict:
@@ -498,7 +530,6 @@ def deliver_note(location: str, opener) -> dict:
 def _run_search(keyword: str, sort: Optional[str] = None) -> dict:
     original = (keyword or "").strip()
     plan = plan_retrieval(original, sort)
-    sort_key = plan["sort"]
     if plan["mode"] == "search" and not plan["keyword"]:
         raise ValueError("Type a keyword first")
     _bring_gui_forward()
@@ -511,13 +542,31 @@ def _run_search(keyword: str, sort: Optional[str] = None) -> dict:
     finally:
         _set_login_hold(bool(data.get("loginWall")))
         # A sign-in window was just brought forward. Leave it there.
-        if not data.get("loginWall"):
+        if not data.get("loginWall") and not data.get("needsTab"):
             _bring_gui_forward()
         _set_activity(None)
     data["query"] = original
     data["keyword"] = plan["keyword"]
     data["retrieval"] = plan["mode"]
     data = publicize_payload(data)
+    if data.get("accountUnknown"):
+        data["notes"] = []
+        data["count"] = 0
+        data["stopped"] = True
+        data["completed"] = False
+        data["stop"] = "account_unknown"
+        data.pop("structureChanged", None)
+        data.pop("structureMessage", None)
+        return data
+    if data.get("needsTab"):
+        data["notes"] = []
+        data["count"] = 0
+        data["stopped"] = True
+        data["completed"] = False
+        data["stop"] = "needs_tab"
+        data.pop("structureChanged", None)
+        data.pop("structureMessage", None)
+        return data
     if data.get("loginWall") or data.get("structureChanged"):
         data["notes"] = []
         data["count"] = 0
@@ -529,22 +578,34 @@ def _run_search(keyword: str, sort: Optional[str] = None) -> dict:
             data["stop"] = "page_structure"
             data["structureMessage"] = "页面结构可能变了"
         return data
-    notes = data.get("notes") if isinstance(data.get("notes"), list) else []
-    notes = attach_likes_count(notes)
-    if sort_key == "likes":
-        notes = sort_notes_by_likes(notes)
-    data["notes"] = notes
-    data["count"] = len(data["notes"])
-    data["stopped"] = True
-    data["stop"] = "first_screen"
-    data["completed"] = True
-    if sort_key:
-        data["sort"] = sort_key
+    data = present_retrieved_notes(data, plan)
     _remember_results(data)
     return data
 
 
+def _metered_search(keyword: str, sort: Optional[str] = None) -> dict:
+    consume_search()
+    charge = False
+    try:
+        data = _run_search(keyword, sort=sort)
+        stop = data.get("stop")
+        failed = (
+            data.get("loginWall") or data.get("needsTab") or data.get("accountUnknown")
+            or data.get("structureChanged")
+            or stop in ("login_required", "needs_tab", "account_unknown", "page_structure")
+        )
+        charge = stop == "partial_screen" or not failed
+        return data
+    finally:
+        if not charge:
+            release_search()
+
+
 class LocalHandler(BaseHTTPRequestHandler):
+    # WebKit drops POST replies spoken as HTTP/1.0 and the clear button
+    # then shows 清空失败. GET still works, so the list stays on screen.
+    protocol_version = "HTTP/1.1"
+
     def log_request(self, _code: object = "-", _size: object = "-") -> None:
         if keeps_service_awake(self.path):
             note_request()
@@ -642,7 +703,15 @@ class LocalHandler(BaseHTTPRequestHandler):
                 with _lock:
                     page = deliver_note(location, _session.open_note)
                 _set_note_hold(True)
+                _pull_note_forward()
                 return self._send_html(page["body"], page["content_type"])
+            if path == "/library":
+                kind = normalize_library_tab((query.get("tab") or [""])[0])
+                if not kind:
+                    return self._send(400, {"ok": False, "error": "Choose collects or likes"})
+                data = _metered_search(library_keyword(kind))
+                _set_error("")
+                return self._send(200, data)
             if path in ("/search", "/browse"):
                 keyword = ""
                 if path == "/search":
@@ -650,10 +719,7 @@ class LocalHandler(BaseHTTPRequestHandler):
                 raw_sort = (query.get("sort") or query.get("sort_by") or [None])[0]
                 if isinstance(raw_sort, str):
                     raw_sort = raw_sort.strip() or None
-                consume_search()
-                data = _run_search(keyword, sort=raw_sort)
-                if data.get("loginWall"):
-                    release_search()
+                data = _metered_search(keyword, sort=raw_sort)
                 _set_error("")
                 return self._send(200, data)
             return self._send(404, {"ok": False, "error": "Unknown route"})
@@ -688,6 +754,7 @@ class LocalHandler(BaseHTTPRequestHandler):
 def _service_only() -> int:
     note_request()
     _capture_host()
+    use_go_store(current_state_dir())
     server = ThreadingHTTPServer((SERVICE_HOST, SERVICE_PORT), LocalHandler)
 
     def _handle_sigterm(_signum: int, _frame: object) -> None:
@@ -697,7 +764,7 @@ def _service_only() -> int:
     signal.signal(signal.SIGTERM, _handle_sigterm)
     threading.Thread(target=_idle_watch, args=(server,), daemon=True).start()
     print(
-        "Grokbot-RedNote service on http://%s:%d  (GET /health /browse /search)"
+        "Grokbot-RedNote service on http://%s:%d  (GET /health /browse /search /library)"
         % (SERVICE_HOST, SERVICE_PORT),
         flush=True,
     )

@@ -30,6 +30,11 @@ const COPY = {
     limit: "今日搜索次数已用完",
     error: "出错了",
     leftToday: "今日剩余 {left}/{cap}",
+    idleLines: [
+      "今天想搜索什么呢",
+      "右键可以关掉我",
+      "拍拍我",
+    ],
     results: "结果",
     showResults: "查看结果",
     switchLang: "换成英文？",
@@ -51,6 +56,11 @@ const COPY = {
     limit: "Daily search limit reached",
     error: "Something went wrong",
     leftToday: "{left}/{cap} left today",
+    idleLines: [
+      "What shall we search?",
+      "Right-click me to close",
+      "Give me a pat",
+    ],
     results: "Results",
     showResults: "Show results",
     switchLang: "Switch to Chinese?",
@@ -209,22 +219,116 @@ function showCrying(kind, textKey) {
   if (window.setAvatar) paint("sad");
 }
 
+const QUOTA_ROTATE_MS = 4500;
+let quotaSlide = 0;
+let quotaTimer = 0;
+let quotaFade = 0;
+let lastQuota = null;
+let idleRoundDone = false;
+
+function idleLines() {
+  const chatter = COPY[lang] && COPY[lang].idleLines;
+  return Array.isArray(chatter) ? chatter.slice() : [];
+}
+
+function stopQuotaMotion() {
+  if (quotaTimer) {
+    window.clearInterval(quotaTimer);
+    quotaTimer = 0;
+  }
+  if (quotaFade) {
+    window.clearTimeout(quotaFade);
+    quotaFade = 0;
+  }
+}
+
+function hideQuota() {
+  stopQuotaMotion();
+  if (!quotaEl) return;
+  quotaEl.classList.remove("on", "empty");
+  quotaEl.hidden = true;
+  quotaEl.textContent = "";
+}
+
+function paintQuotaText(text, dim, immediate) {
+  if (!quotaEl) return;
+  const apply = () => {
+    quotaFade = 0;
+    if (!quotaEl) return;
+    quotaEl.textContent = text;
+    quotaEl.classList.toggle("empty", dim);
+    quotaEl.hidden = false;
+    quotaEl.classList.add("on");
+  };
+  if (quotaFade) {
+    window.clearTimeout(quotaFade);
+    quotaFade = 0;
+  }
+  if (immediate) {
+    apply();
+    return;
+  }
+  quotaEl.classList.remove("on");
+  quotaFade = window.setTimeout(apply, 220);
+}
+
+function showSearchQuota() {
+  stopQuotaMotion();
+  idleRoundDone = true;
+  if (!quotaEl || !lastQuota) {
+    hideQuota();
+    return;
+  }
+  paintQuotaText(fill("leftToday", lastQuota), lastQuota.left <= 0, true);
+}
+
+function startIdleRound() {
+  if (idleRoundDone || quotaTimer) return;
+  const lines = idleLines();
+  if (!lines.length) {
+    idleRoundDone = true;
+    hideQuota();
+    return;
+  }
+  quotaSlide = 0;
+  paintQuotaText(lines[0], false, true);
+  quotaTimer = window.setInterval(() => {
+    quotaSlide += 1;
+    const current = idleLines();
+    if (quotaSlide >= current.length) {
+      idleRoundDone = true;
+      hideQuota();
+      return;
+    }
+    paintQuotaText(current[quotaSlide], false, false);
+  }, QUOTA_ROTATE_MS);
+}
+
 function updateQuota(payload) {
   if (!quotaEl) return;
   const cap = Number(payload && payload.search_cap);
   const left = Number(payload && payload.searches_left);
+  const searching = !!(payload && payload.busy);
   if (!Number.isFinite(cap) || cap <= 0 || !Number.isFinite(left)) {
-    quotaEl.classList.remove("on", "empty");
-    quotaEl.hidden = true;
-    quotaEl.textContent = "";
+    lastQuota = null;
+  } else {
+    const remaining = Math.max(0, Math.min(Math.floor(left), Math.floor(cap)));
+    lastQuota = { left: remaining, cap: Math.floor(cap) };
+  }
+  if (searching) {
+    showSearchQuota();
     return;
   }
-  const remaining = Math.max(0, Math.min(Math.floor(left), Math.floor(cap)));
-  quotaEl.hidden = false;
-  quotaEl.textContent = fill("leftToday", { left: remaining, cap: Math.floor(cap) });
-  quotaEl.classList.add("on");
-  if (remaining <= 0) quotaEl.classList.add("empty");
-  else quotaEl.classList.remove("empty");
+  if (idleRoundDone) {
+    hideQuota();
+    return;
+  }
+  if (quotaTimer) {
+    const lines = idleLines();
+    if (quotaSlide < lines.length) paintQuotaText(lines[quotaSlide], false, true);
+    return;
+  }
+  startIdleRound();
 }
 
 function settleIdle() {
@@ -340,17 +444,17 @@ function likeCount(note) {
     return Number(raw);
   }
   let text = String(note.likes || "").trim().replace(/,/g, "").replace(/^(点赞|赞)\s*/, "");
+  text = text.replace(/\+$/, "").trim();
   if (!text) return null;
   let mult = 1;
   const suffix = text.slice(-1);
-  if (suffix === "万" || suffix === "w" || suffix === "W") {
+  if (suffix === "万" || suffix === "萬" || suffix === "w" || suffix === "W") {
     mult = 10000;
     text = text.slice(0, -1);
   } else if (suffix === "k" || suffix === "K") {
     mult = 1000;
     text = text.slice(0, -1);
   }
-  text = text.replace(/\+$/, "");
   const n = Number(text);
   return Number.isFinite(n) ? n * mult : null;
 }
@@ -471,8 +575,6 @@ async function clearRecords() {
   try {
     const response = await fetch("/clear-records", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: "{}",
       cache: "no-store",
     });
     const data = await response.json();
@@ -481,8 +583,6 @@ async function clearRecords() {
     }
     fetch("/clear-results", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: "{}",
       cache: "no-store",
     }).catch(() => {});
     recordsNoteKey = "resultsCleared";

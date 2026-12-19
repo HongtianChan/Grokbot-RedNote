@@ -38,6 +38,17 @@ class ServiceLifetimeTests(unittest.TestCase):
             service_should_exit(IDLE_EXIT_SECONDS, 0, False, IDLE_EXIT_SECONDS)
         )
 
+    def test_an_open_grok_bot_keeps_chat_links_listening(self):
+        self.assertFalse(
+            service_should_exit(
+                IDLE_EXIT_SECONDS,
+                0,
+                False,
+                IDLE_EXIT_SECONDS,
+                host_alive=True,
+            )
+        )
+
     def test_an_open_request_keeps_the_service(self):
         self.assertFalse(
             service_should_exit(IDLE_EXIT_SECONDS, 0, False, IDLE_EXIT_SECONDS, 1)
@@ -96,6 +107,7 @@ class ServiceLifetimeTests(unittest.TestCase):
         self.assertFalse(keeps_service_awake("/avatar/scene.js"))
         self.assertTrue(keeps_service_awake("/search?q=补光"))
         self.assertTrue(keeps_service_awake("/browse"))
+        self.assertTrue(keeps_service_awake("/library?tab=collects"))
         self.assertTrue(keeps_service_awake("/go?id=abc"))
 
 

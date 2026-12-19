@@ -11,7 +11,7 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from grokbot_rednote import access_log_line  # noqa: E402
+from grokbot_rednote import LocalHandler, access_log_line  # noqa: E402
 
 
 class AccessLogTests(unittest.TestCase):
@@ -23,3 +23,6 @@ class AccessLogTests(unittest.TestCase):
 
     def test_health_log_is_the_path(self):
         self.assertEqual(access_log_line("get", "/health"), "GET /health")
+
+    def test_replies_speak_http_1_1(self):
+        self.assertEqual(LocalHandler.protocol_version, "HTTP/1.1")

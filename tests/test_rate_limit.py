@@ -15,8 +15,18 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+import grokbot_rednote as service
 import rate_limit
 from platform_host import current_cache_dir, current_state_dir
+
+
+class FingerprintTests(unittest.TestCase):
+    def test_single_hardware_lookup(self):
+        rate_limit.machine_fingerprint.cache_clear()
+        self.addCleanup(rate_limit.machine_fingerprint.cache_clear)
+        with mock.patch.object(rate_limit, "_hardware_identity", return_value="machine") as lookup:
+            self.assertEqual(rate_limit.machine_fingerprint(), rate_limit.machine_fingerprint())
+            lookup.assert_called_once()
 
 
 class RateLimitTests(unittest.TestCase):
@@ -40,6 +50,51 @@ class RateLimitTests(unittest.TestCase):
         os.environ.pop("GROKBOT_REDNOTE_DEV", None)
         rate_limit.configure_paths(current_state_dir(), current_cache_dir())
         self.tmpdir.cleanup()
+
+    def test_status_only_writes_changed_copies(self):
+        with mock.patch.object(rate_limit, "_write_json", wraps=rate_limit._write_json) as write:
+            rate_limit.status_payload()
+            self.assertEqual(write.call_count, 2)
+            for _ in range(5):
+                rate_limit.status_payload()
+            self.assertEqual(write.call_count, 2)
+            rate_limit.SHADOW_FILE.unlink()
+            rate_limit.status_payload()
+            self.assertEqual(write.call_count, 3)
+            rate_limit.consume_search()
+            self.assertEqual(write.call_count, 5)
+            rate_limit.STATE_FILE.write_text("{}", encoding="utf-8")
+            self.assertEqual(rate_limit.status_payload()["searches_used"], 1)
+            self.assertEqual(write.call_count, 6)
+            self.assertEqual(rate_limit.STATE_FILE.read_bytes(), rate_limit.SHADOW_FILE.read_bytes())
+
+    def test_read_routes_charge_only_real_screens(self):
+        for path in ("/search?q=test", "/browse", "/library?tab=likes"):
+            for result, charged in (
+                ({"loginWall": True}, False),
+                ({"needsTab": True}, False),
+                ({"accountUnknown": True}, False),
+                ({"stop": "account_unknown"}, False),
+                ({"structureChanged": True}, False),
+                ({"stop": "page_structure"}, False),
+                ({"completed": False, "stop": "partial_screen"}, True),
+                ({"completed": True, "notes": [], "count": 0}, True),
+            ):
+                with self.subTest(path=path, result=result):
+                    handler = mock.Mock(path=path)
+                    before = rate_limit.load_state()["searches"]
+                    with mock.patch.object(service, "_run_search", return_value=result):
+                        service.LocalHandler.do_GET(handler)
+                    handler._send.assert_called_once_with(200, result)
+                    self.assertEqual(rate_limit.load_state()["searches"], before + int(charged))
+
+    def test_failed_search_releases_only_its_reservation(self):
+        rate_limit.consume_search()
+        for error in (service.ChromeError, ValueError, RuntimeError):
+            with self.subTest(error=error), mock.patch.object(service, "_run_search", side_effect=error("failed")):
+                with self.assertRaises(error):
+                    service._metered_search("test")
+                self.assertEqual(rate_limit.load_state()["searches"], 1)
 
     def test_free_cap_is_10_and_eleventh_is_denied(self) -> None:
         for i in range(10):

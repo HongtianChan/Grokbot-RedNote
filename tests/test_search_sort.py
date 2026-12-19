@@ -125,6 +125,10 @@ class ParseLikesCountTests(unittest.TestCase):
         self.assertEqual(parse_likes_count("12"), 12)
         self.assertEqual(parse_likes_count("1.2万"), 12000)
         self.assertEqual(parse_likes_count("3k"), 3000)
+        self.assertEqual(parse_likes_count("3k+"), 3000)
+        self.assertEqual(parse_likes_count("1.2万+"), 12000)
+        self.assertEqual(parse_likes_count("点赞 1.2萬+"), 12000)
+        self.assertEqual(parse_likes_count("1,234+"), 1234)
         self.assertIsNone(parse_likes_count(""))
 
     def test_attach_fills_missing_count(self):

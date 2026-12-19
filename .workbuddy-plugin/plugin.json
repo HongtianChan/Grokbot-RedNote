@@ -1,0 +1,17 @@
+{
+  "name": "grokbot-rednote",
+  "version": "0.1.0",
+  "description": "One screen of Xiaohongshu notes on this computer. Defaults to the discover feed, ranked by likes. Uses search only for a named subject. Own collects and likes use the signed-in profile.",
+  "author": {
+    "name": "Hongtian Chan",
+    "url": "https://chenhongtian.com/"
+  },
+  "homepage": "https://github.com/HongtianChan/Grokbot-RedNote",
+  "repository": "https://github.com/HongtianChan/Grokbot-RedNote",
+  "license": "MIT",
+  "keywords": [
+    "xiaohongshu",
+    "rednote",
+    "workbuddy"
+  ]
+}
